@@ -1,5 +1,10 @@
 # Connecting Google Maps and training on real observations
 
+> Historical guide for the original toy/official Routes path. The current Apify
+> workflow uses [road-section monitoring](MONITORING_SECTIONS.md) and the
+> [regional collector](REGION_PLAN.md). Keep this guide for that optional transport;
+> its instructions are not prerequisites for using the current collector.
+
 ## 1. Establish the observation you can collect
 
 This prototype assumes a query reveals categories on its directed path. The official

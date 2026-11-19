@@ -1,8 +1,8 @@
 # Greater Beirut monitoring extent
 
-The editable draft is [config/greater_beirut.geojson](config/greater_beirut.geojson).
+The editable draft is [config/greater_beirut.geojson](../config/greater_beirut.geojson).
 It covers the requested seaside, including Ain el Mreisseh, south through Khalde,
-north through the Nahr el Kalb mouth, and east through Sin el Fil, Hazmieh, and Baabda.
+north to the end of Dbayeh near Le Royal, and east through Sin el Fil, Hazmieh, and Baabda.
 The polygon is a **planning envelope**, not a municipal boundary, a verified coastline,
 or evidence of traffic coverage. Landmarks are approximate locality reference points;
 they are not optimized measurement locations. Coordinate references are retained in
@@ -20,8 +20,8 @@ This creates:
 - `outputs/region_plan/plan.json`: tile counts and six landmark seed requests.
 - `map_viewer/dist/data/region.geojson`: outline and landmarks for the local viewer.
 
-At zoom 17 the current draft intersects **1,882 tiles**. A single sweep of that entire
-grid would require 1,882 tile units before retries or auxiliary collection. That is
+At zoom 17 the current draft intersects **1,837 tiles**. A single sweep of that entire
+grid would require 1,837 tile units before retries or auxiliary collection. That is
 not the proposed polling schedule, a monetary estimate, or an optimized subset.
 The envelope includes some sea/non-road areas. A road mask or measured coverage
 survey is needed to discard useless candidates before evaluating citywide selection.
@@ -43,8 +43,8 @@ python3 -m traffic_sensing.collect_region --max-total-charge-usd 2
 ```
 
 With the current boundary its defaults are zoom 16, radius 2, and an allowance of
-1,000 fetched tile units. The plan has **33 disjoint 5×5 tile patches**, or **825
-fetched tile units**, intersecting all **503 target cells** at that zoom. Extra cells
+1,000 fetched tile units. The plan has **30 disjoint 5×5 tile patches**, or **750
+fetched tile units**, intersecting all **492 target cells** at that zoom. Extra cells
 fall outside the boundary or over sea/empty areas. All fetched cells count against
 the allowance. Grid coverage is not a guarantee that traffic is returned for every
 road. Zoom 16 is a broader initial survey; compare road detail to zoom 17 before
@@ -57,8 +57,8 @@ python3 -m traffic_sensing.collect_region --max-total-charge-usd 2 --execute
 ```
 
 Here **$2 is the selected maximum batch budget, not a cost estimate**. The collector
-divides it across 33 provider run caps, rounding down to $0.060606 each. Their sum
-is $1.999998. Each run uses Apify's `maxTotalChargeUsd` parameter; reconcile actual
+divides it across 30 provider run caps, rounding down to $0.066666 each. Their sum
+is $1.999980. Each run uses Apify's `maxTotalChargeUsd` parameter; reconcile actual
 charges in Console. Current API documentation:
 https://docs.apify.com/api/v2/actors-runs-post . A cap can prevent complete output;
 the collector stops if the provider reports fetching fewer tiles than requested,
@@ -160,7 +160,7 @@ These commands preview requests only:
 ```bash
 python3 -m traffic_sensing.apify_fetch --area ain-el-mreisseh
 python3 -m traffic_sensing.apify_fetch --area khalde
-python3 -m traffic_sensing.apify_fetch --area nahr-el-kalb
+python3 -m traffic_sensing.apify_fetch --area dbayeh
 python3 -m traffic_sensing.apify_fetch --area sin-el-fil
 python3 -m traffic_sensing.apify_fetch --area hazmieh
 python3 -m traffic_sensing.apify_fetch --area baabda

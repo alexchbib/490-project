@@ -14,10 +14,16 @@
     <button id="fit-region" disabled>Fit target region</button>
     <div id="source" class="notice">Illustrative sample · not live traffic</div>
     <button id="latest">Load latest local captures</button>
+    <label for="view-time">Display time</label>
+    <select id="view-time"><option value="live">Current time · check freshness now</option><option value="snapshot">Saved snapshot · show captured colors</option></select>
+    <p id="view-time-status" class="hint" role="status">Old observations appear grey in the current-time view.</p>
     <label class="auto-control"><input id="automatic" type="checkbox" checked> Auto-load local updates every 10 seconds</label>
     <p id="feed-status" class="hint" role="status">Checking for local traffic captures…</p>
     <label class="upload" for="file">Import traffic GeoJSON <span>JSON / GeoJSON from your collector</span></label>
     <input id="file" type="file" accept=".json,.geojson,application/json">
+    <label class="upload" for="study-file">Open saved graph study <span>Routes, A/B endpoints, observed state and budget usage</span></label>
+    <input id="study-file" type="file" accept=".json,application/json" hidden>
+    <p id="study-status" class="hint" role="status"></p>
     <div class="row"><button id="demo">Load sample</button><button id="fit">Fit observations</button></div>
     <label for="observed">Observation time, if known</label>
     <input id="observed" type="datetime-local">
@@ -29,7 +35,7 @@
     <div class="stats"><div><strong id="count">0</strong><span>road features</span></div><div><strong id="aged">0</strong><span>stale</span></div><div><strong id="untimed">0</strong><span>time unknown</span></div></div>
     <div class="legend">
       <div><i class="high"></i>High congestion</div><div><i class="medium"></i>Some congestion</div><div><i class="low"></i>Very little congestion</div><div><i class="unknown"></i>Unknown / stale</div><div><i class="closed"></i>Road closed</div>
-      <p>Dashed lines: observation time unknown. Missing roads have no traffic overlay.</p>
+      <p>Dashed grey lines: stale or unavailable timing. Missing roads have no traffic overlay. Snapshot colors show saved conditions, not current traffic.</p>
     </div>
     <p id="message" role="status" aria-live="polite"></p>
     <footer>Local captures are loaded from this computer. Imported files stay in this tab. Basemap tiles are loaded from OpenStreetMap. No scraping runs from this viewer.</footer>

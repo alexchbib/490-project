@@ -1,7 +1,7 @@
 """
 Greater Beirut Road Network Builder (Step 1)
 ============================================
-Downloads, cleans, enriches, validates, and exports the complete drivable
+Downloads, preserves original monitoring geometry, cleans, enriches, validates, and exports the drivable
 road network of Greater Beirut, Lebanon using OSMnx (v2.0+) and NetworkX.
 
 Model-agnostic geospatial pipeline:
@@ -11,7 +11,8 @@ Model-agnostic geospatial pipeline:
 2. Projects to metric UTM Zone 36N (`EPSG:32636`) and consolidates complex multi-node
    intersections (`15m` tolerance) while protecting grade-separated structures
    (`bridge=yes`, `tunnel=yes`, or `layer != 0`) with `0m` tolerance.
-3. Retains only the largest strongly connected component (`nx.strongly_connected_components`)
+3. Saves original monitoring geometry/provenance first, then for the legacy routing preview
+   retains only the largest strongly connected component (`nx.strongly_connected_components`)
    and deduplicates parallel directed edges into a clean directed graph (`DiGraph` structure).
 4. Computes standardized street attributes (`edge_id`, `u`, `v`, `name`, `highway`,
    `length_m`, `lanes`, `free_flow_speed_kph`, `free_flow_time_sec`, `is_bridge`, `is_tunnel`).
@@ -35,6 +36,9 @@ import osmnx as ox
 import pandas as pd
 from shapely.geometry import LineString, Point, Polygon, mapping
 
+from traffic_sensing.monitoring_graph import export_osmnx_snapshots
+from traffic_sensing.region import load_region
+
 # ---------------------------------------------------------------------------
 # 1. Configuration & Constants
 # ---------------------------------------------------------------------------
@@ -43,16 +47,10 @@ OUTPUT_DIR = Path("output")
 UTM_CRS = "EPSG:32636"  # WGS 84 / UTM zone 36N (meters, Lebanon)
 WGS84_CRS = "EPSG:4326"  # Standard lon/lat
 
-# Greater Beirut polygon coordinates: (lon, lat)
+# The graph download and traffic planner share one editable monitoring boundary.
 GREATER_BEIRUT_POLYGON_COORDS: list[tuple[float, float]] = [
-    (35.4650, 33.9050),
-    (35.4750, 33.7800),
-    (35.5250, 33.7800),
-    (35.5650, 33.8250),
-    (35.6150, 33.8650),
-    (35.6200, 33.9400),
-    (35.5750, 33.9400),
-    (35.4650, 33.9050),
+    tuple(p) for p in next(f for f in load_region()["features"]
+                          if f.get("properties", {}).get("role") == "monitoring_extent")["geometry"]["coordinates"][0]
 ]
 
 # Intersection consolidation tolerance in meters
@@ -362,7 +360,7 @@ def download_beirut_drive_network(
         polygon,
         network_type="drive",
         simplify=True,
-        retain_all=False,
+        retain_all=True,
         truncate_by_edge=True,
     )
     print(
@@ -651,6 +649,9 @@ def enrich_network_features(
             "is_bridge": is_bridge,
             "is_tunnel": is_tunnel,
             "geometry": wgs_geom,
+            "osm_way_ids": json.dumps(raw_wgs.get("osmid", [])),
+            "source_oneway": str(raw_wgs.get("oneway", "")),
+            "source_layer": str(raw_wgs.get("layer", "0")),
         }
 
         G_wgs84.edges[u, v, k].clear()
@@ -1114,6 +1115,12 @@ def main() -> None:
 
     # 1. Download raw drivable road network for Greater Beirut
     G_raw, polygon = download_beirut_drive_network()
+
+    # Save complete original geometry/provenance before any routing-only cleanup.
+    # Use a versioned directory so old graph IDs/reviews are never overwritten.
+    raw_output = OUTPUT_DIR / ("monitoring_" + time.strftime("%Y%m%dT%H%M%S"))
+    export_osmnx_snapshots(G_raw, raw_output)
+    print(f"Original monitoring geometry and directed routing snapshot: {raw_output}")
 
     # 2. Project to UTM (EPSG:32636) and consolidate intersections (15m, 0m for bridges/tunnels)
     G_cons = consolidate_intersections_preserving_bridges(G_raw)

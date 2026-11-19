@@ -11,8 +11,25 @@ automatically loads `dist/data/latest.geojson`, then checks it every 10 seconds.
 If no local feed exists yet, it shows clearly labeled illustrative geometry near
 Beirut. Leaflet is vendored; basemap tiles require internet.
 
-The [regional plan](../REGION_PLAN.md) adds an editable draft target outline from the
-seaside to Khalde, Nahr el Kalb, and Sin el Fil/Hazmieh/Baabda. Generate it with
+If all roads appear grey after a saved sweep, choose **Display time → Saved snapshot ·
+show captured colors**. The clock moves to the latest available saved observation and a
+banner identifies the historical snapshot. Original timestamps are preserved. **Current
+time** checks freshness against the present; data older than 30 minutes is grey by default.
+Snapshot mode still withholds unavailable records and preserves verified source age.
+
+## Saved graph study
+
+After `python3 -m traffic_sensing.course_study --demo --output outputs/my_course_study`,
+choose **Open saved graph study** and select `outputs/my_course_study/map/study.json`.
+The import pauses automatic capture loading and uses the saved replay clock. Layer
+controls show full target roads in grey, retained source fragments, expected paths
+and A/B endpoints. Popups show collection time; the panel shows reservation usage
+and unknown target length. The stale threshold and fit controls work on this snapshot.
+The synthetic traffic label remains visible; expected paths are never congestion
+observations. **Load latest local captures** returns to the standard capture view.
+
+The [regional plan](../docs/REGION_PLAN.md) adds an editable draft target outline from the
+seaside to Khalde, the end of Dbayeh, and Sin el Fil/Hazmieh/Baabda. Generate it with
 `python3 -m traffic_sensing.plan_region` and reload the page. The map initially fits
 that target; traffic colors appear only where observations exist. The boundary and
 landmark dots do not indicate measured traffic or complete regional coverage.
@@ -22,7 +39,7 @@ only one tile. To preview a sweep across the target, run
 `python3 -m traffic_sensing.collect_region --max-total-charge-usd 2`.
 Add `--execute` to collect with a privately configured `APIFY_TOKEN`. This starts
 multiple potentially billable runs and publishes the feed after each success;
-see [the batch limits and coverage details](../REGION_PLAN.md#collect-across-the-region).
+see [the batch limits and coverage details](../docs/REGION_PLAN.md#collect-across-the-region).
 
 ## Automatic import from your captures
 
@@ -110,7 +127,7 @@ python3 -m traffic_sensing.apify_fetch --execute --output outputs/apify_traffic.
 The helper now saves the run ID, downloads the Dataset after polling, and supports
 traffic/weather with explicit per-run charge caps. Timeouts can leave a run active:
 check Console before retrying. Daily budgets still need orchestration. No live run
-was made during implementation. See [the integration guide](../APIFY_INTEGRATION.md).
+was made during implementation. See [the integration guide](../docs/APIFY_INTEGRATION.md).
 
 ## Consequence for optimization
 

@@ -49,10 +49,10 @@ class RegionalCollectionTests(unittest.TestCase):
         self.assertTrue(plan["full_extent_planned"])
         self.assertEqual(len(fetched), plan["planned_tile_units"])
         self.assertLessEqual(len(fetched), plan["max_tiles"])
-        self.assertEqual(len(fetched), 825)
-        self.assertEqual(len(plan["requests"]), 33)
+        self.assertEqual(len(fetched), 750)
+        self.assertEqual(len(plan["requests"]), 30)
         self.assertEqual({name for r in plan["requests"] for name in r["landmarks"]},
-                         {"ain-el-mreisseh", "khalde", "nahr-el-kalb", "hazmieh", "baabda", "sin-el-fil"})
+                         {"ain-el-mreisseh", "khalde", "dbayeh", "hazmieh", "baabda", "sin-el-fil"})
 
     def test_partial_plan_is_spread_and_caps_sum_without_rounding_up(self):
         plan = build_plan(load_region(), max_tiles=151, max_total_charge_usd="0.10")
@@ -63,7 +63,7 @@ class RegionalCollectionTests(unittest.TestCase):
         self.assertLessEqual(caps, Decimal("0.10"))
         self.assertEqual(caps, Decimal(plan["sum_requested_run_caps_usd"]))
         self.assertEqual({name for r in plan["requests"] for name in r["landmarks"]},
-                         {"ain-el-mreisseh", "khalde", "nahr-el-kalb", "hazmieh", "baabda", "sin-el-fil"})
+                         {"ain-el-mreisseh", "khalde", "dbayeh", "hazmieh", "baabda", "sin-el-fil"})
         latitudes = [float(r["actor_input"]["lat"]) for r in plan["requests"]]
         self.assertGreater(max(latitudes) - min(latitudes), .15)
 
@@ -86,7 +86,7 @@ class RegionalCollectionTests(unittest.TestCase):
             self.assertFalse(publish.called)
             self.assertFalse((output / "execution.json").exists())
             self.assertTrue(json.loads((output / "plan.json").read_text())["full_extent_planned"])
-            self.assertEqual(len(json.loads((output / "planned_patches.geojson").read_text())["features"]), 33)
+            self.assertEqual(len(json.loads((output / "planned_patches.geojson").read_text())["features"]), 30)
             self.assertIn("Dry run only", text.getvalue())
 
     def test_failure_stops_remaining_requests_and_preserves_all_reservations(self):

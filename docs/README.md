@@ -1,0 +1,44 @@
+# Documentation
+
+Run all command examples from the repository root. Start with the [main README](../README.md).
+
+## Current workflow
+
+Start with [Run the real-data ML study, steps 1–5](RUN_REAL_ML_STUDY.md) for the complete
+section-aware collection → review → training → replay → monthly projection commands.
+
+| Need | Guide |
+| --- | --- |
+| Original monitoring graph, road-section matching and reviews | [MONITORING_SECTIONS.md](MONITORING_SECTIONS.md) |
+| Geographic boundary and regional collection | [REGION_PLAN.md](REGION_PLAN.md) |
+| Traffic/weather provider inputs and saved captures | [APIFY_INTEGRATION.md](APIFY_INTEGRATION.md) |
+| Repeated reference collection | [REFERENCE_COLLECTION.md](REFERENCE_COLLECTION.md) |
+| Historical Khalde–Dbayeh traffic and weather | [HISTORICAL_DATA.md](HISTORICAL_DATA.md) |
+| Local traffic and review maps | [Viewer instructions](../map_viewer/README.md) |
+| Source, collection and availability timestamps | [OBSERVATION_TIMES.md](OBSERVATION_TIMES.md) |
+| Cost reconciliation and monitoring quality | [COST_AND_QUALITY.md](COST_AND_QUALITY.md) |
+
+## Graph selection and experiments
+
+- [Graph loading and audit](GRAPH_FOUNDATION.md)
+- [A→B candidate generation](ROUTE_CANDIDATES.md)
+- [Shared acquisition optimization](ROUTE_OPTIMIZATION.md)
+- [Route-backed tile acquisition](ROUTE_ACQUISITION.md)
+- [Optional candidate expansion](ROUTE_EXPANSION.md)
+- [Directed matching and review](GRAPH_MATCHING.md): use section mode for the current scraper.
+- [Directed replay](GRAPH_REPLAY.md) and [course experiment plan](COURSE_EXPERIMENT_PLAN.md):
+  existing demos use explicitly synthetic traffic; section exports still need event conversion.
+- [Compact features](FEATURE_DESIGN.md)
+- [Literature and product review](LITERATURE_AND_PRODUCT_REVIEW.md): dated research notes, not live product guarantees.
+
+## Simplification and historical material
+
+- [Simplification review](SIMPLIFICATION_REVIEW.md): concrete removal/defer candidates and dependencies.
+- [Previous README/workflows](LEGACY_WORKFLOWS.md): preserves the earlier toy and geometry-hash commands.
+- [Original real-data/official Routes integration guide](REAL_DATA_GUIDE.md): optional transport path.
+- [Earlier pilot review](PILOT_REVIEW_STEPS.md): preserved Khalde diagnostic, superseded by section matching.
+- [Backlog](BACKLOG.md) and [optimization roadmap](OPTIMIZATION_ROADMAP.md): historical planning records.
+
+Older reports can refer to previous boundaries, graphs and synthetic experiments. They do not
+replace the current configuration or demonstrate present road coverage. Old graph IDs, model
+artifacts and reviews should not be reused across incompatible versions.

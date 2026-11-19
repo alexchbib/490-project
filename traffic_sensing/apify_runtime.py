@@ -57,17 +57,24 @@ def error_details(error, token):
     return details
 
 
-def run_dataset(actor, payload, output, token, max_charge_usd=.05, run_timeout=120):
+def run_dataset(actor, payload, output, token, max_charge_usd=.05, run_timeout=120, context=None):
     """Per-run provider cap; NOT a global daily budget or finalized invoice."""
     if max_charge_usd <= 0 or run_timeout <= 0:
         raise ValueError("Charge cap and timeout must be positive")
+    context = context or {}
+    if (set(context) - {"cost_purpose", "campaign_version", "campaign_job_id", "scheduled_at"}
+            or any(not isinstance(value, str) or not value for value in context.values())
+            or context.get("cost_purpose", "unassigned") not in {"operating", "reference", "unassigned"}):
+        raise ValueError("Invalid acquisition context; only explicit campaign/cost provenance is allowed")
     output = Path(output)
     metadata_path = output.with_suffix(".metadata.json")
     if output.exists() or metadata_path.exists():
         raise ValueError("Output or run metadata exists; choose a new capture path")
     output.parent.mkdir(parents=True, exist_ok=True)
     metadata = {"actor": actor, "input": payload, "request_started_at": utc_now(),
+                **context,
                 "max_charge_usd": max_charge_usd, "status": "STARTING",
+                "source_observed_at": None, "source_observation_time_verified": False,
                 "timing_note": "Collection/availability times do not establish provider observation time."}
 
     def save():
@@ -111,6 +118,14 @@ def run_dataset(actor, payload, output, token, max_charge_usd=.05, run_timeout=1
         metadata["response_received_at"] = utc_now()
         metadata["dataset_items"] = len(items)
         output.write_text(json.dumps(items, indent=2))
+        if actor.replace("/", "~") == "romy~google-maps-traffic-scraper":
+            from .collected import normalize_traffic
+            _, validation = normalize_traffic(items, metadata)
+            metadata["traffic_normalization"] = validation
+        metadata["available_at"] = utc_now()
+        metadata["availability_basis"] = ("Dataset persisted and traffic adapter validated; direction/source review remains separate"
+                                           if "traffic_normalization" in metadata else
+                                           "Dataset persisted; source-specific validation remains separate")
         save()
         return metadata
     except Exception as error:

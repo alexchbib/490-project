@@ -6,6 +6,7 @@ import re
 from pathlib import Path
 import numpy as np
 import pandas as pd
+from .observation_time import capture_clocks, freshness_at
 
 WEATHER_FEATURES = ["temperature_c", "humidity_percent", "wind_speed_metric",
                     "rain_condition", "rain_onset", "weather_age_minutes", "weather_missing"]
@@ -22,7 +23,7 @@ def read_capture(path):
     path = Path(path)
     metadata = json.loads(path.with_suffix(".metadata.json").read_text())
     started = timestamp(metadata["request_started_at"])
-    available = timestamp(metadata["response_received_at"])
+    available = timestamp(metadata.get("available_at", metadata["response_received_at"]))
     if available < started:
         raise ValueError("Availability cannot precede collection")
     return json.loads(path.read_text()), metadata, started, available
@@ -34,7 +35,7 @@ def normalize_traffic(data, metadata):
     if metadata.get("input", {}).get("seconds") != -1:
         raise ValueError("Weekly-pattern traffic is not a live-reference capture")
     started = timestamp(metadata["request_started_at"])
-    available = timestamp(metadata["response_received_at"])
+    available = timestamp(metadata.get("available_at", metadata["response_received_at"]))
     if available < started:
         raise ValueError("Availability cannot precede collection")
     inputs = metadata["input"]
@@ -44,10 +45,10 @@ def normalize_traffic(data, metadata):
     rows, conflicts = {}, set()
     report = {"ignored": 0, "duplicate_intervals": 0, "conflicting_intervals": 0}
 
-    def visit(item):
+    def visit(item, collection_metadata=None):
         if isinstance(item, list):
             for value in item:
-                visit(value)
+                visit(value, collection_metadata)
             return
         if not isinstance(item, dict):
             report["ignored"] += 1
@@ -58,10 +59,10 @@ def normalize_traffic(data, metadata):
             if week != -1:
                 raise ValueError("Response advertises weekly-pattern traffic, not current traffic")
             for feature in item.get("features", []):
-                visit(feature)
+                visit(feature, item.get("metadata", {}))
             return
         if "geojson" in item:
-            visit(item["geojson"])
+            visit(item["geojson"], collection_metadata)
             return
         geometry, properties = item.get("geometry") or {}, item.get("properties") or {}
         if not isinstance(geometry, dict) or not isinstance(properties, dict):
@@ -86,18 +87,28 @@ def normalize_traffic(data, metadata):
             [[float(p[0]), float(p[1])] for p in line] for line in lines]}
         # An exact geometry identity, NOT a road ID or verified traffic direction.
         key = "geometry-" + hashlib.sha256(json.dumps(canonical, sort_keys=True).encode()).hexdigest()[:20]
+        timing = capture_clocks(metadata, properties, collection_metadata)
         if key in conflicts:
             return
         if key in rows:
-            if rows[key]["speed_level"] != level:
-                del rows[key]
-                conflicts.add(key)
-                report["conflicting_intervals"] += 1
-            else:
-                report["duplicate_intervals"] += 1
-            return
-        rows[key] = {"interval_id": key, "capture_at": started.isoformat(),
-                     "available_at": available.isoformat(), "speed_level": level,
+            previous = rows[key]
+            if timing["source_observation_time_verified"] and previous["source_observation_time_verified"]:
+                difference = freshness_at(timing) - freshness_at(previous)
+                if difference.total_seconds() < 0:
+                    report["duplicate_intervals"] += 1
+                    return
+                if difference.total_seconds() > 0:
+                    del rows[key]
+            if key in rows:
+                if rows[key]["speed_level"] != level:
+                    del rows[key]
+                    conflicts.add(key)
+                    report["conflicting_intervals"] += 1
+                else:
+                    report["duplicate_intervals"] += 1
+                return
+        rows[key] = {"interval_id": key, "capture_at": timing["response_received_at"], **timing,
+                     "speed_level": level,
                      "action_id": action_id, "expected_tiles": (2 * radius + 1) ** 2,
                      "actor_input": json.dumps(inputs),
                      "direction": "unverified", "geometry": json.dumps(geometry),
@@ -121,7 +132,7 @@ def normalize_weather(data, metadata, city="Beirut", country="Lebanon"):
     inputs = metadata.get("input", {})
     if inputs.get("units") != "metric" or inputs.get("timeFrame") != "today":
         raise ValueError("Current-weather adapter requires explicit metric units and today timeframe")
-    available = timestamp(metadata["response_received_at"])
+    available = timestamp(metadata.get("available_at", metadata["response_received_at"]))
     rows, ignored = [], 0
     for item in data if isinstance(data, list) else [data]:
         if not isinstance(item, dict):

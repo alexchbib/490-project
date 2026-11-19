@@ -24,7 +24,8 @@ class RegionTests(unittest.TestCase):
         ids = {t["tile_id"] for t in tiles}
         self.assertEqual(len(ids), len(tiles))
         self.assertEqual({f["id"] for f in data["features"][1:]},
-                         {"ain-el-mreisseh", "khalde", "nahr-el-kalb", "hazmieh", "baabda", "sin-el-fil"})
+                         {"ain-el-mreisseh", "khalde", "dbayeh", "hazmieh", "baabda", "sin-el-fil"})
+        self.assertFalse(contains((35.59806, 33.95639), ring))  # Old Nahr el Kalb endpoint is excluded.
         for feature in data["features"][1:]:
             lon, lat = feature["geometry"]["coordinates"]
             self.assertTrue(contains((lon, lat), ring), feature["id"])

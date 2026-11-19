@@ -31,6 +31,11 @@ intensity or visibility in that example. We do not invent those measurements.
 
 ## 1. Preview inputs, no token needed
 
+For graph-based selected routes, the [corridor adapter](ROUTE_ACQUISITION.md) now
+translates saved A→B paths into shared tile patches and retains actual responses
+through the same capped runtime. This is explicitly a tile backend; it does not
+change the Actor's input into a literal source/destination request.
+
 ```bash
 python3 -m traffic_sensing.apify_fetch --source traffic --radius 0
 python3 -m traffic_sensing.apify_fetch --source weather
@@ -67,7 +72,7 @@ They create timestamped `outputs/captures/*.json` files and `.metadata.json` sid
 Successful traffic fetches also update the local viewer's feed; its open map loads
 the change within 10 seconds. For captures downloaded before that behavior was added,
 run `python3 -m traffic_sensing.map_feed` once. This export reads local files only and
-does not initiate collection. See [viewer instructions](map_viewer/README.md).
+does not initiate collection. See [viewer instructions](../map_viewer/README.md).
 Each sidecar records the input, run ID, collection/availability timestamps, status,
 reported usage, and charged event counts when supplied. Output paths are not overwritten.
 The Actor is started asynchronously so the ID can be saved before polling or downloading.
@@ -238,3 +243,30 @@ and input examples have inconsistent example rates; neither should be hardcoded 
 your actual bill. Credit is shared across collection, not a separate free allowance
 for every Actor. Check the source's permitted retention/display conditions as part
 of choosing it for the project.
+
+## Source feasibility review: 9 November 2026
+
+The [Actor schema](https://apify.com/romy/google-maps-traffic-scraper/input-schema)
+still specifies a center, zoom, tile radius and weekly-cycle parameter rather than
+ordered endpoints. Price examples differ from the store headline; neither is
+hardcoded as an actual bill. The [README](https://apify.com/romy/google-maps-traffic-scraper)
+describes -1 as current traffic and nonnegative weekly values as repeating patterns.
+Saved fields do not independently verify physical observation time or direction.
+Local pilots establish capture compatibility, not accuracy or permission for ML use.
+
+The [Google Maps Platform terms](https://cloud.google.com/maps-platform/terms),
+section 3.2.3, include restrictions on extraction, caching, use with non-Google maps,
+and using Google Maps Content for ML training/testing/validation. This is relevant
+source-selection evidence, not a determination of every agreement applicable to a
+third-party Actor. Its presence on Apify does not establish permission for this
+project's retention, display or learning use. No permission is asserted here.
+
+The [weather documentation](https://apify.com/epctex/weather-scraper) identifies
+Weather.com as its source and notes that location search can resolve the wrong place.
+The normalizer requires current metric Beirut/Lebanon records with valid/availability
+times. Successful execution alone establishes neither an archive nor use permission.
+
+B02's technical assessment is complete; real source acceptance remains unverified.
+The [course workflow](COURSE_EXPERIMENT_PLAN.md) uses real OSM geometry and explicitly
+synthetic traffic as the already defined fallback. No new source, paid reference
+run or licensing assumption was introduced to claim a live citywide monitor.

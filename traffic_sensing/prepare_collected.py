@@ -8,6 +8,7 @@ import pandas as pd
 from .collected import (normalize_traffic, normalize_weather,
                         read_capture, timestamp, weather_context)
 from .history import HISTORY_FEATURES, HISTORY_SETTINGS, historical_features
+from .observation_time import freshness_at
 
 BASE_FEATURES = ["age_minutes", "last_speed_level", "last_observed_change",
                  "hour_sin", "hour_cos", "day_of_week"]
@@ -16,13 +17,13 @@ FEATURE_SETS = {"without_weather": BASE_FEATURES,
                 "with_history": BASE_FEATURES + HISTORY_FEATURES,
                 "with_weather": BASE_FEATURES + HISTORY_FEATURES + COMPACT_WEATHER_FEATURES}
 REAL_FEATURES = FEATURE_SETS["with_weather"]
-FEATURE_SCHEMA_VERSION = 2
+FEATURE_SCHEMA_VERSION = 3  # Source-aware age; retrain old collection-time-only artifacts.
 
 
 def decision_features(cached, previous, decision, context, profile=None):
     local = decision.tz_convert("Asia/Beirut")
     hour = local.hour + local.minute / 60
-    return {"age_minutes": (decision - timestamp(cached["capture_at"])).total_seconds() / 60,
+    return {"age_minutes": (decision - timestamp(freshness_at(cached))).total_seconds() / 60,
             "last_speed_level": cached["speed_level"],
             "last_observed_change": cached["speed_level"] - previous["speed_level"] if previous else 0,
             "hour_sin": np.sin(2 * np.pi * hour / 24),
@@ -45,7 +46,7 @@ def build_examples(traffic, weather):
     for interval, records in by_interval.items():
         records.sort(key=lambda r: timestamp(r["capture_at"]))
         for target in records:
-            decision = timestamp(target["capture_at"])
+            decision = timestamp(target.get("request_started_at") or target["capture_at"])
             history = [r for r in records if timestamp(r["available_at"]) < decision]
             context = weather_context(weather, decision)
             for distance in [1, 2, 4, 8]:

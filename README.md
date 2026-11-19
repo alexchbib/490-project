@@ -1,107 +1,101 @@
-# Budget-constrained traffic sensing
+# Beirut traffic sensing
 
-[BACKLOG.md](BACKLOG.md) prioritizes the proposed combined road-graph and optimized
-source–destination approach, with dependencies, acceptance criteria and suggested
-parallel workstreams. It is a plan; the graph/route integration is not implemented yet.
+Monitor collected road conditions and learn **when to refresh traffic observations** under a budget.
+The model does not forecast congestion or fill unobserved roads with predictions.
 
-[COURSE_EXPERIMENT_PLAN.md](COURSE_EXPERIMENT_PLAN.md) defines the Intro ML scope:
-compare simple and learned refresh schedules across several budgets, then find the
-cheapest tested setting meeting a documented monitoring-quality target.
+The current study boundary runs from **Khalde to the end of Dbayeh**, including the seaside,
+Sin el Fil, Hazmieh and Baabda. It is an editable planning envelope in
+[config/greater_beirut.geojson](config/greater_beirut.geojson).
 
-[OPTIMIZATION_ROADMAP.md](OPTIMIZATION_ROADMAP.md) gives the next research and
-implementation steps. Run `python3 -m traffic_sensing.audit_coverage` for an offline
-comparison of saved areas at different tile budgets, including a plot and selected
-patch payloads. It makes no provider requests and does not measure traffic accuracy.
-
-[REGION_PLAN.md](REGION_PLAN.md) defines the Greater Beirut target (seaside to Khalde,
-Nahr el Kalb, and the eastern suburbs). Run `python3 -m traffic_sensing.plan_region`
-to prepare the boundary/candidate grid locally; `apify_fetch --area khalde` previews
-a named single-tile request. To fetch across the extent, preview
-`python3 -m traffic_sensing.collect_region --max-total-charge-usd 2` and add
-`--execute` to start a billable sweep. Defaults plan 33 disjoint patches at zoom 16,
-with a shared batch cap and incremental local map updates. The outline alone does
-not fetch traffic; missing roads require actual collection.
-
-[FEATURE_DESIGN.md](FEATURE_DESIGN.md) explains the compact 6/9/13-feature candidates,
-historical profiles, conservative validation selection, and hard tile allowances.
-Real-data recommendations use the automatically selected `selected.joblib` model.
-
-[APIFY_INTEGRATION.md](APIFY_INTEGRATION.md) covers the road/weather capture adapters,
-availability-safe feature preparation, real-data model comparison, and tile-budget
-recommendations. Preview either input with `python3 -m traffic_sensing.apify_fetch
---source traffic` or `--source weather`; no run starts without `--execute`.
-
-The [local map viewer](map_viewer/README.md) automatically loads the latest published
-local traffic captures and displays red/yellow/white intervals around Beirut. Run
-`python3 -m traffic_sensing.map_feed` once for existing captures; future successful
-traffic fetches update the feed automatically. Map polling does not trigger scraping.
-Without a feed, it uses clearly labeled illustrative data. Manual import also works.
-The optional `python3 -m traffic_sensing.apify_fetch` helper previews a community
-traffic Actor request; it makes no request unless invoked with `--execute`.
-
-Runnable **offline prototype**, using a toy directed graph and synthetic traffic.
-It does not collect Google Maps data and does not represent measured Beirut results.
-
-The ML model predicts whether the **last collected traffic category has changed**.
-It does not predict congestion or fill missing map values. The monitor retains its
-last observation and separately tracks its age; never-observed roads remain unknown.
-
-## Run
+## Install and open the map
 
 ```bash
 python3 -m pip install -r requirements.txt
-python3 -m traffic_sensing.experiment --output outputs/demo
-python3 -m unittest discover -s tests -v
+python3 -m http.server 8000 --bind 127.0.0.1 --directory map_viewer/dist
 ```
 
-Use `--budgets 48 96 192` for successful unit-cost queries per day, `--pool-size 16`
-for the number of endpoint pairs in each pool, and `--seed 42` for reproducibility.
-The simulation uses 15-minute steps, seven training days, two validation days, and
-three held-out test days. Each run creates its own data from its seed.
+Open **http://localhost:8000**. The viewer reads saved local captures; refreshing the map
+never starts scraping. If observations look grey, select **Display time → Saved snapshot ·
+show captured colors**. Current-time mode marks old observations stale.
 
-## What is implemented
+The heavier OSMnx download/legacy export builder is optional:
 
-1. Directed road graph: opposing directions are separate roads.
-2. Candidate source/destination paths and static greedy coverage selection.
-3. Four comparisons: arbitrary/optimized endpoints × fixed/adaptive timing.
-4. Random-history supervised training with age, last observations, time, rain,
-   and previously observed neighboring conditions. The target is a changed category.
-5. Chronological train/validation/test periods. No hyperparameter tuning on test data.
-6. Budget pacing, overlap-aware greedy selection, and hourly randomized sentinel
-   probes when the current allowance is nonzero. Sentinels consume the same budget.
-7. Hidden-reference replay. Only selected query results enter policy state.
-8. CSV metrics, query logs, a saved classifier, and figures.
+```bash
+python3 -m pip install -r requirements-geo.txt
+```
 
-All roads currently have equal importance and every query costs one unit. Greedy
-selection is a heuristic, not a proof of global optimality. Query preparation costs,
-failures, retries, request latency, changing paths, and billing tiers are not modeled.
-Adaptive selection may leave allowance unused when no candidate adds positive value;
-the summary reports actual usage. Verify actual usage as well as budget when comparing.
-There is no hard maximum-age guarantee. Uncovered roads remain unknown.
+## Collect a regional sweep
 
-## Open the results
+Preview the requests and caps without contacting the provider:
 
-`outputs/demo/` contains:
+```bash
+python3 -m traffic_sensing.collect_region --max-total-charge-usd 2
+```
 
-- `budget_tradeoff.png`: held-out monitoring quality versus allowed daily usage.
-- `arbitrary_endpoints.png`, `optimized_endpoints.png`: directed path coverage/overlap.
-- `freshness_and_errors.png`: observation age and outdated/unknown observations.
-- `route_timeline.png`: one directed edge's reference and last collected category.
-- `summary.csv`, `daily_metrics.csv`, `step_metrics.csv`: outcome metrics.
-- `query_log.csv`: the actual source/destination decisions.
-- `candidate_queries.csv`, `roads.csv`: endpoint pools and directed road IDs.
-- `refresh_classifier.joblib`, `feature_importance.csv`, `metadata.json`: model and context.
+The current default plan has **30 patches / 750 fetched tile units**, covering all
+**492 target grid cells**. Planned grid coverage does not guarantee observed road coverage.
+The $2 limit is a spending guard, not an estimated bill or an optimized operating budget.
 
-The principal outcome is `outdated_rate`: the fraction of roads whose retained
-category differs from the reference, **including never-observed roads as outdated**.
-`known_category_mae` excludes unknown roads and is only a secondary metric. Categories
-are ordinal codes (0 normal, 1 slow, 2 jam), not minutes or independently measured speeds.
-`fresh_90min` uses a 90-minute observation-age window. Results include cold start equally
-for all strategies. Daily metrics permit inspecting variability, but this small
-synthetic example does not establish statistical significance or real-world savings.
+For a paid sweep, set `APIFY_TOKEN` privately in the shell, then explicitly execute:
 
-## What to change for Google Maps and Beirut
+```bash
+python3 -m traffic_sensing.collect_region --max-total-charge-usd 2 --execute
+```
 
-See [REAL_DATA_GUIDE.md](REAL_DATA_GUIDE.md). The optional
-`traffic_sensing/google_maps.py` transport requests official traffic-aware route data
-only when explicitly called. It is not yet a graph-matching collector or a live service.
+Keep the terminal open. The collector saves progress and publishes successful captures to the
+map. It stops on uncertainty and does not retry automatically. For fixed repeated traffic/weather
+slots, see [reference campaigns](docs/REFERENCE_COLLECTION.md).
+
+`.env.example` documents the optional credential file. The standard collection CLI reads the
+process environment; the saved regional campaign launcher also supports a local `.env` file.
+
+## Match observations and evaluate the project
+
+Use [original-geometry monitoring and road sections](docs/MONITORING_SECTIONS.md) for the current
+scraper. Monitoring sections keep traffic direction unspecified; the separate directed graph
+supports A→B routing. Section reviews require spatial evidence and never invent directed labels.
+
+The current workflow is:
+
+1. Collect captures and retain their timestamps, run IDs and costs.
+2. Match actual source fragments to road sections; inspect ambiguous or unmatched geometry.
+3. Build repeated, reviewed section observations for training and evaluation.
+4. Compare fixed, oldest-first and learned refresh schedules at equal acquisition costs.
+
+The [real ML study guide](docs/RUN_REAL_ML_STUDY.md) gives runnable steps for repeated collection,
+section review/event conversion, chronological training, policy replay and monthly cost projection.
+The software supports reviewed sections; current real data still needs approved spatial labels
+and repeated dates. Synthetic demos do not establish Beirut accuracy or savings.
+
+For the historical training-data alternative, see [Tari'ak traffic and weather import](docs/HISTORICAL_DATA.md).
+It filters the national vehicle-speed archive to the same Khalde–Dbayeh polygon and can attach
+historical weather. This prepares samples and coverage reports; it does not automatically train
+the model or treat historical vehicle speeds as Google congestion categories.
+The same guide includes `aggregate_tari2ak`, which screens geometry and sampling support,
+aggregates road-segment/direction windows, and constructs conservative speed-change refresh labels.
+
+[Shared-patch optimization](docs/ROUTE_OPTIMIZATION.md) accounts for acquisition overlap during
+selection. Keep this cost model when comparing source/destination candidates.
+
+## Where things live
+
+| Path | Contents |
+| --- | --- |
+| `traffic_sensing/` | Collection, graph matching, optimization and ML code |
+| `map_viewer/` | Traffic map, review viewer and JavaScript tests |
+| `config/` | Editable monitoring boundary |
+| `tests/` | Offline Python tests |
+| `docs/` | Technical guides, experiment notes and historical workflows |
+| `outputs/` | Ignored local captures, models and experiment results |
+| `output/`, `cache/` | Existing graph/OSM inputs, retained for offline reproducibility |
+
+Start with the [documentation index](docs/README.md). The
+[simplification review](docs/SIMPLIFICATION_REVIEW.md) identifies optional complexity to consider
+removing later; it distinguishes proposals from changes already made.
+
+## Run checks
+
+```bash
+python3 -m unittest discover -s tests -q
+node --test map_viewer/tests/*.test.mjs
+```

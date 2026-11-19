@@ -43,12 +43,29 @@ export function normalize(input) {
 }
 
 export function observationState(properties, override, now, staleMinutes) {
-  const timestamp = override || properties.observed_at || properties.observedAt;
+  const verified=properties.source_observation_time_verified===true && properties.source_time_evidence;
+  const source=verified?properties.source_observed_at:null;
+  const imported=properties.observed_at || properties.observedAt;
+  const timestamp = override || source || imported || properties.response_received_at || properties.collected_at;
+  const basis=override?"override":source?"source_observation":imported?"imported_observation":"collection_proxy";
   const parsed = timestamp ? Date.parse(timestamp) : NaN;
   const age = Number.isFinite(parsed) ? (now - parsed) / 60000 : null;
-  const unknownTime = age === null || age < 0;
+  const unavailable=properties.available_at && (!Number.isFinite(Date.parse(properties.available_at))
+    || Date.parse(properties.available_at)>now);
+  const unknownTime = age === null || age < 0 || Boolean(unavailable);
   return {age: unknownTime ? null : age, unknownTime,
-          stale: !unknownTime && age > staleMinutes, timestamp: timestamp || null};
+          stale: !unknownTime && age > staleMinutes, timestamp: timestamp || null, basis};
+}
+
+export function viewClock(features, mode, now = Date.now()) {
+  if (mode !== "snapshot") return now;
+  // A snapshot uses the last delivered record, without rewriting any timestamps.
+  // Future or malformed availability still cannot make a record usable early.
+  const times = features.map(f => {
+    const p = f.properties || {};
+    return Date.parse(p.available_at || p.response_received_at || p.collected_at || p.observed_at || p.observedAt || "");
+  }).filter(Number.isFinite);
+  return times.length ? Math.min(now, times.reduce((latest, time) => Math.max(latest, time), -Infinity)) : now;
 }
 
 export const palette = {low:"#ffffff",medium:"#facc15",high:"#f05252",closed:"#c084fc",unknown:"#8c9aa8"};

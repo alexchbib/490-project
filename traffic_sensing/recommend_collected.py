@@ -9,6 +9,7 @@ from joblib import load
 from .collected import timestamp, weather_context
 from .history import HISTORY_SETTINGS, historical_features
 from .prepare_collected import FEATURE_SCHEMA_VERSION, decision_features
+from .observation_time import freshness_at
 
 
 def choose_areas(actions, probabilities, budget):
@@ -73,9 +74,11 @@ def main():
     interval_ids, feature_rows = [], []
     for interval, group in traffic.groupby("interval_id"):
         records = group.to_dict("records")
+        cached = max(records, key=lambda row: (freshness_at(row), -timestamp(row["available_at"]).timestamp()))
+        earlier = [row for row in records if timestamp(row["capture_at"]) < timestamp(cached["capture_at"])]
         interval_ids.append(interval)
-        feature_rows.append(decision_features(records[-1], records[-2] if len(records) > 1 else None,
-            decision, context, historical_features(records, records[-1], decision)))
+        feature_rows.append(decision_features(cached, earlier[-1] if earlier else None,
+            decision, context, historical_features(records, cached, decision)))
     if not feature_rows:
         parser.error("No collected intervals available at decision time")
     model = artifact["model"]

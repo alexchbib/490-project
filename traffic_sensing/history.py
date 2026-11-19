@@ -3,6 +3,7 @@ import math
 import numpy as np
 import pandas as pd
 from .collected import timestamp
+from .observation_time import freshness_at
 
 HISTORY_FEATURES = ["historical_busy_rate", "historical_change_risk", "history_support_days"]
 HISTORY_SETTINGS = {"lookback_days": 28, "minimum_prior_days": 3,
@@ -29,7 +30,7 @@ def historical_features(records, cached, decision):
     weekend = local.dayofweek >= 5
     known, conflicts = {}, set()
     for row in records:
-        captured, available = timestamp(row["capture_at"]), timestamp(row["available_at"])
+        captured, available = timestamp(freshness_at(row)), timestamp(row["available_at"])
         when = captured.tz_convert("Asia/Beirut")
         if available > cutoff or not lower <= when < day:
             continue
@@ -73,7 +74,7 @@ def historical_features(records, cached, decision):
     if all_minutes:
         prior_minutes = HISTORY_SETTINGS["change_prior_minutes"]
         rate = (matching_changes + prior_minutes * all_changes / all_minutes) / (matching_minutes + prior_minutes)
-        age = max(0., (decision - timestamp(cached["capture_at"])).total_seconds() / 60)
+        age = max(0., (decision - timestamp(freshness_at(cached))).total_seconds() / 60)
         # Exposure-adjusted observed-change index, not a claimed traffic forecast.
         risk = -math.expm1(-rate * min(age, 24 * 60))
     return {"historical_busy_rate": float(busy), "historical_change_risk": float(risk),

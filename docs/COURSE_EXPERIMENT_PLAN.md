@@ -113,6 +113,9 @@ lets one reference series test many budgets without another paid collection per 
 
 ## Next implementation, in order
 
+This is the original sequence. Its offline implementation is now available below;
+real source acceptance and acquisition remain pending rather than replaced by simulation.
+
 1. Verify a small sample of returned road geometries/categories and define the target.
 2. Pick a feasible reference sampling plan and estimate its separate acquisition cost.
 3. Add replay for the real tile-area captures: policies see only selected observations;
@@ -129,3 +132,118 @@ validation, and clear comparison plots are sufficient for a focused Intro ML pro
 **Final deliverable:** a map demonstration, a documented dataset, chronological
 model results, and quality-versus-budget curves showing whether and where adaptive
 refreshing provides a useful tradeoff.
+
+## Run the combined offline workflow
+
+On a fresh checkout, prepare the graph candidates and run the existing B10–B15 path:
+
+```bash
+python3 -m pip install -r requirements.txt
+python3 -m traffic_sensing.audit_graph
+python3 -m traffic_sensing.route_candidates
+python3 -m traffic_sensing.expand_routes --benchmark
+python3 -m traffic_sensing.course_study --demo --output outputs/my_course_study
+```
+
+No scraping or jobs start. The command generates 14 explicitly **synthetic** days
+on real road geometry: 7 training, 3 validation and 4 final test days. Four optimized
+routes and three equal-sized seeded arbitrary pools are chosen without consulting
+final traffic. All comparisons share a full exported target and hidden reference.
+No optional GNN, production service or new backlog ticket is included.
+
+Graph-cell labels require complete uniform observed support on fixed edge fractions.
+Default support is a whole edge; the `prepare_graph --cells-per-edge` option permits
+a declared finer division. Gaps, mixtures and conflicts are excluded, not assigned
+a majority label. The target is a cached category differing from a later observation,
+not forecast congestion. Six core inputs are age, last category, a binary recent
+change, hour sine/cosine and weekday. Three prior-day summaries and four cached-weather
+inputs form the compact 9/13-feature variants. IDs never enter the classifier.
+Cache variants share one target weight; distinct cell/time targets are not asserted
+to be statistically independent. Preparation and inference share a feature function.
+History freezes at cached availability and excludes current/future days. Weather
+requires valid/available records within 90 minutes. Missing weather remains explicit.
+
+The prior and small forest retain the existing controls: 100 trees, depth at most
+4, at most 16 leaves, minimum 10 rows/2.5% weight per leaf. Learned candidates require
+both training classes, 100 train targets over 7 days and 30 validation targets over
+3 days. Validation prefers simpler competitive models; final test scoring waits
+until model/operating-point choices freeze. Graph artifacts are separate from the
+older geometry-based `outputs/real_model` files.
+
+Refresh priority is marginal road importance × predicted change probability/cost.
+Unknown/mixed support and cells older than 120 minutes have explicit priority.
+An oldest-first sentinel at the first affordable decision each UTC hour consumes
+the same allowance. Other benefit uses a declared 0.15 probability threshold. These
+are engineering settings, not empirically optimal Beirut thresholds. Only actual
+returned support updates cache after availability.
+
+Allowances 0/2/4/8/16 are average synthetic units per sampled day, multiplied by phase
+days, with horizon pacing and carryover. They are not hard daily dollar caps. Actual
+reservations, failures and unused allowance are reported. Real traffic/weather and
+reference acquisition expenses must be disclosed separately.
+
+Illustrative quality requirements are at most 10% full-target unknown and 20%
+unknown/disagreeing reference-supported length. Set `--maximum-unknown` and
+`--maximum-reference-error` before evaluation for different declared requirements.
+The cheapest tested optimized/model allowance meeting them is chosen on validation
+only. Current pools do not qualify; no budget is invented from final test results.
+
+### Outputs and map
+
+| Artifact | Purpose |
+| --- | --- |
+| `input_dataset.json` | Reproducible events and predeclared pools |
+| `features/examples.csv`, `features/report.json` | Labels, support, provenance and missingness |
+| `model/*.joblib`, `model/metrics.json` | Candidates/selected model, chronology, Brier and calibration |
+| `validation_operating_point.json` | Budget decision frozen before test |
+| `comparison.csv`, `comparison.png` | Endpoint × timing × allowance results |
+| `query_log.csv`, `checkpoint_metrics.csv` | Reservations, failures, sentinels, ages and reference gaps |
+| `reference_collection_plan.json` | Fixed subset proposal; not executed |
+| `map/study.json` | Graph, retained source observations, expected paths and A/B endpoints |
+| `report.json`, `COURSE_REPORT.md` | Results, real-capture inventory and limits |
+
+```bash
+python3 -m http.server 8000 --directory map_viewer/dist
+```
+
+Visit `http://localhost:8000`, choose **Open saved graph study**, and select its
+`map/study.json`. Layers separate source observations, unknown roads, expected paths
+and endpoints. White means observed low congestion; grey means unknown/stale. The
+saved replay clock and synthetic label remain visible. Latest local captures are
+still available separately.
+
+### Current evidence and real inputs
+
+The demo prepares 192,450 variants / 49,856 distinct targets. Validation selects
+the core forest. Held-out Brier is approximately 0.210 versus 0.245 for the prior
+(lower is better). These describe synthetic labels, not measured Beirut accuracy.
+Learned monitoring is not better at every allowance; fixed/oldest and whole-target
+unknown results remain visible.
+
+Real traffic still spans only 25 October. A successful weather run is not a varied
+usable weather series. Source permission/direction review, independently repeated
+observations and northern graph coverage remain open. The proposed reference study
+uses four fixed spread 25-tile patches, six rounds/day over 14 days: 8,400 fetched
+tile units plus 28 shared weather location requests. This is subset evidence, not
+citywide or optimized sampling. Dollar cap and estimated bill remain null because
+acquisition resources and source prices are not established.
+
+For reviewed real events, supply common cutoffs and normalized shared weather:
+
+```bash
+python3 -m traffic_sensing.course_study \
+  --dataset PATH_TO_REVIEWED_EVENTS.json \
+  --train-before ISO_TRAIN_CUTOFF --test-from ISO_TEST_CUTOFF \
+  --weather PATH_TO_NORMALIZED_BEIRUT_WEATHER.csv \
+  --output outputs/my_real_study
+```
+
+The schema is in [GRAPH_REPLAY.md](GRAPH_REPLAY.md). Use actual deduplicated tile-patch
+actions for the tile backend, disclose expenses and retain reviewed direction/source
+provenance. Synthetic artifacts cannot be applied to recorded mode. Unmatched
+spatial candidates never become verified training observations automatically.
+
+```bash
+python3 -m unittest discover -s tests -q
+node --test map_viewer/tests/*.test.mjs
+```

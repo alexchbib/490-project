@@ -1,0 +1,25 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Beirut · Road matching review</title><link rel="stylesheet" href="vendor/leaflet.css"><link rel="stylesheet" href="style.css"></head>
+<body><aside>
+<h1>Road matching review</h1><p id="intro">Saved pilot captures. Orange = source fragments; blue = candidate graph edges; grey = processed graph. These colours do not represent congestion.</p>
+<p id="summary" role="status">Loading…</p>
+<label>Capture <select id="capture"></select></label>
+<label>Matching status <select id="status"><option value="">All</option></select></label>
+<label>Fragment <select id="fragment"></select></label>
+<div class="buttons"><button id="previous">Previous</button><button id="next">Next</button><button id="fit">Fit all</button></div>
+<label><input type="checkbox" id="cache-toggle"> Show original cached OSM ways (dashed teal)</label>
+<p class="hint">The map and roads work offline. Optional OpenStreetMap background tiles require internet and do not acquire traffic.</p>
+<section id="details"></section>
+<form id="review"><h2>Save a fragment decision</h2>
+<label>Decision <select id="decision"><option value="pending">Pending</option><option value="uncertain">Uncertain</option><option value="reject">Reject</option><option value="accept">Accept directed match</option></select></label>
+<label><span id="candidate-label">Candidate edge</span> <select id="edge"></select></label>
+<p class="hint" id="candidate-hint">Select an edge to highlight its graph direction with arrows. Those arrows show graph topology only.</p>
+<label>Reviewer <input id="reviewer" autocomplete="name"></label>
+<label><span id="evidence-label">Direction evidence</span> <textarea id="evidence" rows="3" placeholder="Identify the source field or independently verified evidence and how it establishes traffic direction."></textarea></label>
+<p class="hint" id="evidence-hint">Proximity, line coordinate order and OSM one-way tags alone do not establish the source traffic direction. Leave uncertain if you cannot establish it.</p>
+<button type="submit">Save decision locally</button><p id="message" role="status"></p>
+</form>
+<button id="download">Download reviews.csv</button>
+<p class="hint">Only this browser stores draft decisions. Download the CSV to keep them; re-run matching with --reviews to validate and export observations. Nothing is trained or scraped here.</p>
+</aside><main id="map" aria-label="Road matching map"></main><script src="vendor/leaflet.js"></script><script type="module" src="app.mjs"></script></body></html>

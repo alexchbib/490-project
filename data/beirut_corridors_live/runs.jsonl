@@ -1,0 +1,1 @@
+{"snapshot_id": "20261123T105554Z", "provider": "mapbox", "started_at": "2026-11-23T10:55:54.556499+00:00", "finished_at": "2026-11-23T10:55:57.623027+00:00", "corridors_version": "beirut-corridors-v1-f31345acdc10", "corridors_requested": 20, "requests_made": 20, "legs_saved": 152, "weather_missing": 0, "errors": [], "raw_file": "20261123T105554Z_mapbox.json"}

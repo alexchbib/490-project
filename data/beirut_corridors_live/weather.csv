@@ -1,0 +1,2 @@
+snapshot_id,captured_at,weather_valid_at,temperature_c,humidity_pct,precipitation_mm,rain_mm,weather_code,wind_speed_kph,rain_condition,weather_missing,source
+20261123T105554Z,2026-11-23T10:55:54.312838+00:00,2026-11-23T10:45:00+00:00,22.7,56,0.0,0.0,1,11.6,0,0,open-meteo

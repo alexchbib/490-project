@@ -1,0 +1,46 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+  <title>Beirut · Traffic observation viewer</title>
+  <link rel="stylesheet" href="./vendor/leaflet.css"><link rel="stylesheet" href="./style.css">
+</head>
+<body>
+  <aside>
+    <div class="eyebrow">TRAFFIC SENSING / RESEARCH PROTOTYPE</div>
+    <h1>Beirut<span>Observation map</span></h1>
+    <p class="intro">See collected road conditions and how old each observation is.</p>
+    <p id="region-status" class="hint">Loading target monitoring region…</p>
+    <button id="fit-region" disabled>Fit target region</button>
+    <div id="source" class="notice">Illustrative sample · not live traffic</div>
+    <button id="latest">Load latest local captures</button>
+    <label for="view-time">Display time</label>
+    <select id="view-time"><option value="live">Current time · check freshness now</option><option value="snapshot">Saved snapshot · show captured colors</option></select>
+    <p id="view-time-status" class="hint" role="status">Old observations appear grey in the current-time view.</p>
+    <label class="auto-control"><input id="automatic" type="checkbox" checked> Auto-load local updates every 10 seconds</label>
+    <p id="feed-status" class="hint" role="status">Checking for local traffic captures…</p>
+    <label class="upload" for="file">Import traffic GeoJSON <span>JSON / GeoJSON from your collector</span></label>
+    <input id="file" type="file" accept=".json,.geojson,application/json">
+    <label class="upload" for="study-file">Open saved graph study <span>Routes, A/B endpoints, observed state and budget usage</span></label>
+    <input id="study-file" type="file" accept=".json,application/json" hidden>
+    <p id="study-status" class="hint" role="status"></p>
+    <div class="row"><button id="demo">Load sample</button><button id="fit">Fit observations</button></div>
+    <label for="observed">Observation time, if known</label>
+    <input id="observed" type="datetime-local">
+    <p class="hint">Optional override for this snapshot. Leave blank when the source observation time is unknown.</p>
+    <label for="stale">Mark observations stale after</label>
+    <select id="stale"><option value="15">15 minutes</option><option value="30" selected>30 minutes</option><option value="60">60 minutes</option><option value="90">90 minutes</option></select>
+    <label for="filter">Show</label>
+    <select id="filter"><option value="all">All observations</option><option value="high">High congestion</option><option value="medium">Some congestion</option><option value="low">Very little congestion</option><option value="stale">Stale observations</option></select>
+    <div class="stats"><div><strong id="count">0</strong><span>road features</span></div><div><strong id="aged">0</strong><span>stale</span></div><div><strong id="untimed">0</strong><span>time unknown</span></div></div>
+    <div class="legend">
+      <div><i class="high"></i>High congestion</div><div><i class="medium"></i>Some congestion</div><div><i class="low"></i>Very little congestion</div><div><i class="unknown"></i>Unknown / stale</div><div><i class="closed"></i>Road closed</div>
+      <p>Dashed grey lines: stale or unavailable timing. Missing roads have no traffic overlay. Snapshot colors show saved conditions, not current traffic.</p>
+    </div>
+    <p id="message" role="status" aria-live="polite"></p>
+    <footer>Local captures are loaded from this computer. Imported files stay in this tab. Basemap tiles are loaded from OpenStreetMap. No scraping runs from this viewer.</footer>
+  </aside>
+  <main><div id="map" aria-label="Map of Greater Beirut traffic observations"></div><div class="map-title"><b>GREATER BEIRUT</b><span id="mode">Illustrative geometry · no live feed</span></div></main>
+  <script src="./vendor/leaflet.js"></script><script type="module" src="./app.mjs"></script>
+</body>
+</html>

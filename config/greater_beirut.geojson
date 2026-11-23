@@ -1,0 +1,40 @@
+{
+  "type": "FeatureCollection",
+  "metadata": {
+    "id": "greater-beirut-coast-khalde-dbayeh",
+    "name": "Greater Beirut monitoring region",
+    "boundary_status": "Approximate editable planning envelope; not an administrative boundary or coastline",
+    "scope": "Seaside including Ain el Mreisseh; south through Khalde; north to the end of Dbayeh; east through Sin el Fil, Hazmieh and Baabda",
+    "northern_cutoff": "Approximate Dbayeh northern end near the Le Royal area; planning latitude 33.950, not an administrative boundary",
+    "sources": [
+      "https://mapcarta.com/Beirut/Ain_El_Mraiseh",
+      "https://lb.geoview.info/residence_de_france,3720031022n",
+      "https://mapcarta.com/12891256",
+      "https://en.wikipedia.org/wiki/Hazmieh",
+      "https://en.wikipedia.org/wiki/Sin_el_Fil",
+      "https://www.geodatos.net/en/coordinates/lebanon/baabda"
+    ]
+  },
+  "features": [
+    {
+      "type": "Feature", "id": "target-region",
+      "properties": {"name": "Target monitoring extent (draft)", "role": "monitoring_extent", "approximate": true},
+      "geometry": {"type": "Polygon", "coordinates": [[
+        [35.478,33.776], [35.501,33.776], [35.520,33.806],
+        [35.555,33.823], [35.565,33.856], [35.558,33.884],
+        [35.574,33.912], [35.598,33.930], [35.605742,33.950],
+        [35.583529,33.950], [35.580,33.944], [35.565,33.925],
+        [35.550,33.911], [35.521,33.909], [35.495,33.908],
+        [35.474,33.906], [35.463,33.895], [35.467,33.881],
+        [35.476,33.862], [35.479,33.830], [35.475,33.800],
+        [35.478,33.776]
+      ]]}
+    },
+    {"type":"Feature","id":"ain-el-mreisseh","properties":{"name":"Ain el Mreisseh / seaside","role":"landmark","approximate":true},"geometry":{"type":"Point","coordinates":[35.4894,33.90045]}},
+    {"type":"Feature","id":"khalde","properties":{"name":"Khalde · southern extent","role":"landmark","approximate":true},"geometry":{"type":"Point","coordinates":[35.48572,33.78176]}},
+    {"type":"Feature","id":"dbayeh","properties":{"name":"Dbayeh · northern extent (near Le Royal)","role":"landmark","approximate":true},"geometry":{"type":"Point","coordinates":[35.59378,33.94915]}},
+    {"type":"Feature","id":"hazmieh","properties":{"name":"Hazmieh · eastern extent","role":"landmark","approximate":true},"geometry":{"type":"Point","coordinates":[35.54139,33.85111]}},
+    {"type":"Feature","id":"baabda","properties":{"name":"Baabda · southeastern extent","role":"landmark","approximate":true},"geometry":{"type":"Point","coordinates":[35.54417,33.83389]}},
+    {"type":"Feature","id":"sin-el-fil","properties":{"name":"Sin el Fil · eastern extent","role":"landmark","approximate":true},"geometry":{"type":"Point","coordinates":[35.533,33.867]}}
+  ]
+}

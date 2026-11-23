@@ -1,0 +1,103 @@
+name: Collect Greater Beirut Corridors
+
+on:
+  schedule:
+    # Beirut winter time is EET (UTC+2). All cron hours below are in UTC with :07 / :37 offset
+    # to avoid top-of-hour GitHub Actions scheduler delays:
+    # - :07 UTC 1, 5-17, 20, 22 => Beirut 03:07, 07:07..19:07 (hourly), 22:07, 00:07 (16 slots/day)
+    # - :37 UTC 4-7, 13-18      => Beirut 06:37..09:37 & 15:37..20:37 (10 rush-hour half-hour slots/day)
+    # Total: 26 snapshots/day * 20 corridors = 520 requests/day (4,680 over 9 days < 10,000 free cap)
+    - cron: "7 1,5-17,20,22 * * *"
+    - cron: "37 4-7,13-18 * * *"
+  workflow_dispatch:
+    inputs:
+      provider:
+        description: "Traffic provider (mapbox or apify-directions)"
+        required: true
+        default: "mapbox"
+        type: choice
+        options:
+          - mapbox
+          - apify-directions
+      corridors:
+        description: "Optional comma-separated corridor IDs (leave blank for all 20)"
+        required: false
+        default: ""
+        type: string
+      max_charge_usd:
+        description: "Hard per-run USD cap when using apify-directions"
+        required: false
+        default: "0.05"
+        type: string
+
+permissions:
+  contents: write
+
+concurrency:
+  group: beirut-corridor-collector
+  cancel-in-progress: false
+
+jobs:
+  collect:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout workflow branch (code & corridor config)
+        uses: actions/checkout@v4
+
+      - name: Set up Python 3.12
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: "pip"
+
+      - name: Install lightweight dependencies
+        run: python -m pip install -r requirements.txt
+
+      - name: Sync existing data-collection branch if present
+        run: |
+          mkdir -p /tmp/beirut_code
+          cp -r traffic_sensing config requirements.txt /tmp/beirut_code/
+          git config user.name "github-actions[bot]"
+          git config user.email "github-actions[bot]@users.noreply.github.com"
+          if git ls-remote --exit-code --heads origin data-collection >/dev/null 2>&1; then
+            git fetch origin data-collection:data-collection
+            git checkout data-collection
+          else
+            git checkout --orphan data-collection
+            git rm -rf --cached . >/dev/null 2>&1 || true
+            find . -mindepth 1 -maxdepth 1 ! -name '.git' -exec rm -rf {} +
+          fi
+          mkdir -p data/beirut_corridors_live
+
+      - name: Run live corridor + Open-Meteo weather snapshot
+        env:
+          PYTHONPATH: /tmp/beirut_code
+          MAPBOX_ACCESS_TOKEN: ${{ secrets.MAPBOX_ACCESS_TOKEN }}
+          APIFY_TOKEN: ${{ secrets.APIFY_TOKEN }}
+        run: |
+          PROVIDER="${{ github.event.inputs.provider || 'mapbox' }}"
+          CORRIDORS="${{ github.event.inputs.corridors || '' }}"
+          MAX_USD="${{ github.event.inputs.max_charge_usd || '0.05' }}"
+          ARGS="--provider ${PROVIDER} --config /tmp/beirut_code/config/beirut_corridors.json --output data/beirut_corridors_live --max-requests-per-run 25 --max-monthly-requests 9000 --max-charge-usd ${MAX_USD} --execute"
+          if [ -n "${CORRIDORS}" ]; then
+            ARGS="${ARGS} --corridors ${CORRIDORS}"
+          fi
+          python -m traffic_sensing.corridor_collector ${ARGS}
+
+      - name: Commit and push snapshot to data-collection branch
+        run: |
+          git add data/beirut_corridors_live
+          if git diff --cached --quiet; then
+            echo "No new snapshot data to commit."
+            exit 0
+          fi
+          STAMP=$(date -u +"%Y-%m-%dT%H:%M:%SZ")
+          git commit -m "Collect Beirut corridors snapshot ${STAMP}"
+          for attempt in 1 2 3; do
+            if git push -u origin data-collection; then
+              exit 0
+            fi
+            git fetch origin data-collection
+            git rebase origin/data-collection
+          done
+          exit 1

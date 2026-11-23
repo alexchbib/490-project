@@ -1,9 +1,8 @@
-osmnx>=2.0.0
+numpy>=1.24
+pandas>=2.0
 networkx>=3.0
-geopandas>=1.0.0
-shapely>=2.0.0
-folium>=0.16.0
-pyarrow>=14.0.0
 scikit-learn>=1.4.0
-pandas>=2.0.0
-numpy>=1.24.0
+matplotlib>=3.7
+certifi>=2024.2.2
+shapely>=2.0.0
+joblib>=1.3

@@ -1,0 +1,11 @@
+__pycache__/
+.pytest_cache/
+.venv/
+outputs/
+.env
+map_viewer/dist/data/
+cache/
+output/
+.DS_Store
+.env.*
+!.env.example

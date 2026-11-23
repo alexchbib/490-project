@@ -20,6 +20,7 @@ import math
 import os
 from pathlib import Path
 import re
+import time
 from typing import Any
 from urllib.error import HTTPError, URLError
 from urllib.parse import urlencode
@@ -202,16 +203,22 @@ def parse_open_meteo_payload(payload: dict[str, Any], snapshot_id: str, captured
     }
 
 
-def fetch_open_meteo_weather(snapshot_id: str, timeout: int = 15) -> tuple[dict[str, Any], dict[str, Any] | None]:
+def fetch_open_meteo_weather(
+    snapshot_id: str, timeout: int = 15, retries: int = 2
+) -> tuple[dict[str, Any], dict[str, Any] | None]:
     """Fetch free live Beirut weather from Open-Meteo; never fail traffic collection on weather outage."""
     captured_at = utc_now().isoformat()
-    try:
-        req = Request(OPEN_METEO_URL, headers={"User-Agent": "beirut-traffic-sensing/1.0"})
-        with urlopen(req, timeout=timeout, context=verified_context()) as resp:
-            raw = json.loads(resp.read().decode("utf-8"))
-        return parse_open_meteo_payload(raw, snapshot_id, captured_at), raw
-    except Exception:
-        return parse_open_meteo_payload({}, snapshot_id, captured_at), None
+    attempts = max(1, int(retries))
+    for attempt in range(attempts):
+        try:
+            req = Request(OPEN_METEO_URL, headers={"User-Agent": "beirut-traffic-sensing/1.0"})
+            with urlopen(req, timeout=timeout, context=verified_context()) as resp:
+                raw = json.loads(resp.read().decode("utf-8"))
+            return parse_open_meteo_payload(raw, snapshot_id, captured_at), raw
+        except Exception:
+            if attempt + 1 < attempts:
+                time.sleep(2.0)
+    return parse_open_meteo_payload({}, snapshot_id, captured_at), None
 
 
 def build_mapbox_request_url(

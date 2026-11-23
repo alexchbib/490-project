@@ -1,6 +1,6 @@
-"""Build 20 mid-segment directed Greater Beirut corridor spines on the frozen road graph.
+"""Build 30 mid-segment directed Greater Beirut corridor spines on the frozen road graph.
 
-Each of the 10 major Beirut corridors is modeled in BOTH directions (20 directed routes)
+Each of the 15 major Beirut corridors is modeled in BOTH directions (30 directed routes)
 with 8 to 10 checkpoints placed at midpoints of directed graph edges (>= 30m from
 intersections where available) along with forward compass bearings (0-359 deg) so routing
 APIs snap cleanly to the intended carriageway without cross-street loops.
@@ -177,6 +177,81 @@ BEIRUT_SPINE_SPECS: list[dict[str, Any]] = [
             (33.9045, 35.5815),
             (33.8905, 35.5585),
             (33.8725, 35.5370),
+        ],
+    },
+    {
+        "spine_id": "c11_emile_lahoud",
+        "name": "Emile Lahoud & Pierre Gemayel Highway (Karantina <-> Hazmieh)",
+        "sector": "east_suburbs",
+        "target_checkpoints": 9,
+        "forward_dir": "southbound",
+        "reverse_dir": "northbound",
+        "guides": [
+            (33.8980, 35.5335),
+            (33.8895, 35.5325),
+            (33.8760, 35.5370),
+            (33.8615, 35.5390),
+            (33.8490, 35.5520),
+        ],
+    },
+    {
+        "spine_id": "c12_metn_express",
+        "name": "Metn Express & Mansourieh Corridor (Nahr el Mot <-> Mansourieh <-> Broummana)",
+        "sector": "east_suburbs",
+        "target_checkpoints": 9,
+        "forward_dir": "eastbound",
+        "reverse_dir": "westbound",
+        "guides": [
+            (33.8975, 35.5625),
+            (33.8920, 35.5800),
+            (33.8760, 35.5815),
+            (33.8610, 35.5875),
+            (33.8540, 35.5660),
+        ],
+    },
+    {
+        "spine_id": "c13_hadi_nasrallah",
+        "name": "Hadi Nasrallah & Ghobeiry Spine (Cola <-> Haret Hreik <-> Choueifat)",
+        "sector": "south_airport",
+        "target_checkpoints": 9,
+        "forward_dir": "southbound",
+        "reverse_dir": "northbound",
+        "guides": [
+            (33.8775, 35.4985),
+            (33.8625, 35.5050),
+            (33.8465, 35.5145),
+            (33.8295, 35.5125),
+            (33.8125, 35.4980),
+        ],
+    },
+    {
+        "spine_id": "c14_verdun_badaro",
+        "name": "Verdun - Sports City - Badaro - Adlieh Cross-Town",
+        "sector": "central_coast",
+        "target_checkpoints": 8,
+        "forward_dir": "eastbound",
+        "reverse_dir": "westbound",
+        "guides": [
+            (33.8855, 35.4795),
+            (33.8715, 35.4910),
+            (33.8665, 35.5060),
+            (33.8755, 35.5190),
+            (33.8825, 35.5295),
+        ],
+    },
+    {
+        "spine_id": "c15_sea_rd_bikfaya",
+        "name": "Sea Road & Antelias-Bikfaya Parallel (Bourj Hammoud <-> Jal el Dib <-> Bikfaya Rd)",
+        "sector": "north_corridor",
+        "target_checkpoints": 9,
+        "forward_dir": "outbound",
+        "reverse_dir": "inbound",
+        "guides": [
+            (33.8935, 35.5415),
+            (33.8990, 35.5615),
+            (33.9110, 35.5815),
+            (33.9200, 35.6010),
+            (33.9265, 35.6165),
         ],
     },
 ]
@@ -409,7 +484,7 @@ def build_beirut_corridors(
     graph_path: Path = DEFAULT_GRAPH,
     specs: list[dict[str, Any]] = BEIRUT_SPINE_SPECS,
 ) -> dict[str, Any]:
-    """Generate the 20 mid-segment directed Greater Beirut corridors."""
+    """Generate mid-segment directed Greater Beirut corridors for all configured spines."""
     network = load_road_graph(graph_path)
     route_graph = routing_projection(network, "free_flow_time_sec")
 
@@ -486,7 +561,7 @@ def render_corridors_map(
     corridors_payload: dict[str, Any],
     output_png: Path,
 ) -> None:
-    """Render an offline verification map of all 20 directed spines & mid-segment checkpoints."""
+    """Render an offline verification map of all directed spines & mid-segment checkpoints."""
     network = load_road_graph(graph_path)
     G = network.graph
 
@@ -507,6 +582,7 @@ def render_corridors_map(
     palette = [
         "#dc2626", "#2563eb", "#059669", "#d97706", "#7c3aed",
         "#db2777", "#0891b2", "#65a30d", "#ea580c", "#4f46e5",
+        "#0d9488", "#be123c", "#1d4ed8", "#15803d", "#9333ea",
     ]
     spine_colors: dict[str, str] = {}
     for corridor in corridors_payload["corridors"]:
@@ -537,7 +613,7 @@ def render_corridors_map(
         )
 
     ax.set_title(
-        f"Greater Beirut 20 Directed Corridor Spines ({corridors_payload['corridors_version']})\n"
+        f"Greater Beirut {corridors_payload['corridor_count']} Directed Corridor Spines ({corridors_payload['corridors_version']})\n"
         f"{corridors_payload['corridor_count']} directed routes | "
         f"{corridors_payload['total_legs']} junction-to-junction legs | "
         f"{corridors_payload['unique_directed_length_km']} directed km",

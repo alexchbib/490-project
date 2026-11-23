@@ -6,7 +6,7 @@ on:
     # to avoid top-of-hour GitHub Actions scheduler delays:
     # - :07 UTC 1, 5-17, 20, 22 => Beirut 03:07, 07:07..19:07 (hourly), 22:07, 00:07 (16 slots/day)
     # - :37 UTC 4-7, 13-18      => Beirut 06:37..09:37 & 15:37..20:37 (10 rush-hour half-hour slots/day)
-    # Total: 26 snapshots/day * 20 corridors = 520 requests/day (4,680 over 9 days < 10,000 free cap)
+    # Total: 26 snapshots/day * 30 corridors = 780 requests/day (7,020 over 9 days < 10,000 free cap)
     - cron: "7 1,5-17,20,22 * * *"
     - cron: "37 4-7,13-18 * * *"
   workflow_dispatch:
@@ -20,7 +20,7 @@ on:
           - mapbox
           - apify-directions
       corridors:
-        description: "Optional comma-separated corridor IDs (leave blank for all 20)"
+        description: "Optional comma-separated corridor IDs (leave blank for all 30)"
         required: false
         default: ""
         type: string
@@ -78,7 +78,7 @@ jobs:
           PROVIDER="${{ github.event.inputs.provider || 'mapbox' }}"
           CORRIDORS="${{ github.event.inputs.corridors || '' }}"
           MAX_USD="${{ github.event.inputs.max_charge_usd || '0.05' }}"
-          ARGS="--provider ${PROVIDER} --config /tmp/beirut_code/config/beirut_corridors.json --output data/beirut_corridors_live --max-requests-per-run 25 --max-monthly-requests 9000 --max-charge-usd ${MAX_USD} --execute"
+          ARGS="--provider ${PROVIDER} --config /tmp/beirut_code/config/beirut_corridors.json --output data/beirut_corridors_live --max-requests-per-run 35 --max-monthly-requests 9000 --max-charge-usd ${MAX_USD} --execute"
           if [ -n "${CORRIDORS}" ]; then
             ARGS="${ARGS} --corridors ${CORRIDORS}"
           fi

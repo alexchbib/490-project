@@ -525,7 +525,7 @@ def collect_snapshot(
     output_dir: Path = DEFAULT_OUTPUT_DIR,
     corridor_ids: list[str] | None = None,
     execute: bool = False,
-    max_requests_per_run: int = 25,
+    max_requests_per_run: int = 35,
     max_monthly_requests: int = 9000,
     max_charge_usd: float = 0.05,
     apify_actor: str = DEFAULT_APIFY_ACTOR,
@@ -667,8 +667,8 @@ def main() -> None:
     parser.add_argument("--provider", choices=("mapbox", "apify-directions"), default="mapbox")
     parser.add_argument("--config", type=Path, default=DEFAULT_CORRIDORS_CONFIG)
     parser.add_argument("--output", type=Path, default=DEFAULT_OUTPUT_DIR)
-    parser.add_argument("--corridors", help="Comma-separated corridor IDs (defaults to all 20)")
-    parser.add_argument("--max-requests-per-run", type=int, default=25)
+    parser.add_argument("--corridors", help="Comma-separated corridor IDs (defaults to all configured corridors)")
+    parser.add_argument("--max-requests-per-run", type=int, default=35)
     parser.add_argument("--max-monthly-requests", type=int, default=9000)
     parser.add_argument("--max-charge-usd", type=float, default=0.05)
     parser.add_argument("--apify-actor", default=DEFAULT_APIFY_ACTOR)

@@ -43,9 +43,9 @@ class CorridorPipelineTests(unittest.TestCase):
         _, _, east_bearing = compute_edge_midpoint_and_bearing(east_line)
         self.assertLessEqual(abs(east_bearing - 90), 1)
 
-    def test_generated_20_corridors_use_mid_segments_and_valid_bearings(self):
-        self.assertEqual(self.corridors_data["corridor_count"], 20)
-        self.assertGreaterEqual(self.corridors_data["total_legs"], 140)
+    def test_generated_30_corridors_use_mid_segments_and_valid_bearings(self):
+        self.assertEqual(self.corridors_data["corridor_count"], 30)
+        self.assertGreaterEqual(self.corridors_data["total_legs"], 220)
         self.assertGreater(self.corridors_data["median_checkpoint_junction_clearance_m"], 25.0)
         ids = set()
         for c in self.corridors_data["corridors"]:

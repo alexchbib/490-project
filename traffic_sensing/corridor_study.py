@@ -1,0 +1,1364 @@
+"""Real Greater Beirut corridor ML study, budgeted replay & learning-curve benchmark (Phase 6).
+
+Consumes collected multi-corridor observations (`observations.csv` + `weather.csv`, either
+locally or directly from a git branch like `origin/data-collection`), computes leakage-free
+training baselines, evaluates 4 model families across 3 feature ablations, and runs a
+corridor-level budgeted replay using time-weighted metrics.
+
+Example:
+    python -m traffic_sensing.corridor_study --git-ref origin/data-collection --min-train-days 2 --min-val-days 1 --learning-curve
+"""
+
+from __future__ import annotations
+
+import argparse
+from collections import defaultdict
+import csv
+import io
+import json
+import math
+import os
+from pathlib import Path
+import subprocess
+from typing import Any
+from zoneinfo import ZoneInfo
+
+os.environ.setdefault("MPLCONFIGDIR", "/tmp/traffic-sensing-matplotlib")
+import matplotlib
+matplotlib.use("Agg")
+import matplotlib.pyplot as plt
+from joblib import dump
+import numpy as np
+import pandas as pd
+from sklearn.dummy import DummyClassifier
+from sklearn.ensemble import HistGradientBoostingClassifier, RandomForestClassifier
+from sklearn.impute import SimpleImputer
+from sklearn.linear_model import LogisticRegression
+from sklearn.metrics import average_precision_score, brier_score_loss, log_loss
+from sklearn.pipeline import make_pipeline
+from sklearn.preprocessing import StandardScaler
+
+DEFAULT_CORRIDORS_CONFIG = Path(__file__).resolve().parent.parent / "config" / "beirut_corridors.json"
+DEFAULT_OUTPUT_DIR = Path(__file__).resolve().parent.parent / "outputs" / "corridor_study"
+LOCAL_TZ = ZoneInfo("Asia/Beirut")
+
+CORE_FEATURES = [
+    "age_minutes",
+    "last_delay_ratio",
+    "last_speed_kph",
+    "last_delay_delta",
+    "last_tier",
+    "hour_sin",
+    "hour_cos",
+    "day_of_week",
+    "is_weekend",
+]
+HISTORY_FEATURES = [
+    "hist_mean_delay_ratio",
+    "hist_p90_delay_ratio",
+    "hist_change_rate_per_hr",
+    "hist_support_days",
+]
+WEATHER_FEATURES = [
+    "rain_condition",
+    "rain_onset",
+    "weather_age_minutes",
+    "weather_missing",
+]
+
+FEATURE_SETS: dict[str, list[str]] = {
+    "core": CORE_FEATURES,
+    "history": CORE_FEATURES + HISTORY_FEATURES,
+    "weather": CORE_FEATURES + HISTORY_FEATURES + WEATHER_FEATURES,
+}
+
+MODEL_FAMILIES = ("constant_prior", "logistic", "random_forest", "hist_gbdt")
+COMPLEXITY_RANK = {"constant_prior": 0, "logistic": 1, "random_forest": 2, "hist_gbdt": 3}
+
+TIER_NAMES = {
+    0: "Free Flow (<1.20x)",
+    1: "Moderate (1.20-1.55x)",
+    2: "Heavy (1.55-2.10x)",
+    3: "Severe (>=2.10x)",
+}
+
+
+def utc_ts(value: str | pd.Timestamp) -> pd.Timestamp:
+    ts = pd.Timestamp(value)
+    if ts.tzinfo is None:
+        return ts.tz_localize("UTC")
+    return ts.tz_convert("UTC")
+
+
+def classify_tier(delay_ratio: float) -> int:
+    if delay_ratio < 1.20:
+        return 0
+    if delay_ratio < 1.55:
+        return 1
+    if delay_ratio < 2.10:
+        return 2
+    return 3
+
+
+def is_material_change(
+    cached_dur: float,
+    cached_ratio: float,
+    cached_tier: int,
+    target_dur: float,
+    target_ratio: float,
+    target_tier: int,
+) -> int:
+    """Noise-resistant hybrid change label combining numerical shift and tier hysteresis."""
+    abs_shift = abs(target_dur - cached_dur)
+    rel_shift = abs_shift / max(1.0, cached_dur)
+    ratio_shift = abs(target_ratio - cached_ratio)
+    if abs_shift < 15.0:
+        return 0
+    if rel_shift >= 0.20:
+        return 1
+    if target_tier != cached_tier and ratio_shift >= 0.18:
+        return 1
+    return 0
+
+
+def _read_text_from_git_or_dir(
+    filename: str,
+    data_dir: Path | None,
+    git_ref: str | None,
+    git_subdir: str = "data/beirut_corridors_live",
+) -> str | None:
+    if git_ref:
+        spec = f"{git_ref}:{git_subdir}/{filename}"
+        proc = subprocess.run(
+            ["git", "show", spec],
+            capture_output=True,
+            text=True,
+            encoding="utf-8",
+        )
+        if proc.returncode != 0:
+            return None
+        return proc.stdout
+    if data_dir is None:
+        raise ValueError("Provide either --data-dir or --git-ref")
+    path = Path(data_dir) / filename
+    if not path.exists():
+        return None
+    return path.read_text(encoding="utf-8")
+
+
+def load_corridor_dataset(
+    config_path: Path = DEFAULT_CORRIDORS_CONFIG,
+    data_dir: Path | None = None,
+    git_ref: str | None = None,
+    git_subdir: str = "data/beirut_corridors_live",
+) -> tuple[dict[str, Any], pd.DataFrame, pd.DataFrame]:
+    """Load corridors config, observations.csv, and weather.csv cleanly."""
+    config = json.loads(Path(config_path).read_text(encoding="utf-8"))
+    obs_text = _read_text_from_git_or_dir("observations.csv", data_dir, git_ref, git_subdir)
+    if not obs_text or not obs_text.strip():
+        raise FileNotFoundError("Could not find observations.csv in data source")
+
+    obs_df = pd.read_csv(io.StringIO(obs_text))
+    if obs_df.empty:
+        raise ValueError("observations.csv contains zero rows")
+
+    obs_df = obs_df[obs_df["status"].astype(str) == "SUCCEEDED"].copy()
+    obs_df["duration_sec"] = pd.to_numeric(obs_df["duration_sec"], errors="coerce")
+    obs_df["distance_m"] = pd.to_numeric(obs_df["distance_m"], errors="coerce")
+    obs_df["expected_distance_m"] = pd.to_numeric(obs_df["expected_distance_m"], errors="coerce")
+    obs_df["expected_free_flow_sec"] = pd.to_numeric(obs_df["expected_free_flow_sec"], errors="coerce")
+    obs_df["live_speed_kph"] = pd.to_numeric(obs_df["live_speed_kph"], errors="coerce")
+    obs_df = obs_df.dropna(subset=["duration_sec", "distance_m"])
+    obs_df = obs_df[obs_df["duration_sec"] > 0].copy()
+
+    obs_df["req_ts"] = pd.to_datetime(obs_df["request_started_at"], utc=True)
+    obs_df["avail_ts"] = pd.to_datetime(obs_df["available_at"], utc=True)
+    obs_df["beirut_dt"] = obs_df["req_ts"].dt.tz_convert(LOCAL_TZ)
+    obs_df["local_date"] = obs_df["beirut_dt"].dt.date
+    obs_df = (
+        obs_df.sort_values(["req_ts", "leg_id"])
+        .drop_duplicates(subset=["snapshot_id", "leg_id"], keep="first")
+        .reset_index(drop=True)
+    )
+
+    weather_text = _read_text_from_git_or_dir("weather.csv", data_dir, git_ref, git_subdir)
+    if weather_text and weather_text.strip():
+        weather_df = pd.read_csv(io.StringIO(weather_text))
+        if not weather_df.empty:
+            weather_df["cap_ts"] = pd.to_datetime(weather_df["captured_at"], utc=True)
+            weather_df["rain_condition"] = pd.to_numeric(
+                weather_df["rain_condition"], errors="coerce"
+            ).fillna(0.0)
+            weather_df["weather_missing"] = pd.to_numeric(
+                weather_df["weather_missing"], errors="coerce"
+            ).fillna(1.0)
+            weather_df = weather_df.sort_values("cap_ts").reset_index(drop=True)
+        else:
+            weather_df = pd.DataFrame(columns=["cap_ts", "rain_condition", "weather_missing"])
+    else:
+        weather_df = pd.DataFrame(columns=["cap_ts", "rain_condition", "weather_missing"])
+
+    return config, obs_df, weather_df
+
+
+def build_weather_lookup(weather_df: pd.DataFrame) -> list[dict[str, Any]]:
+    """Convert weather DataFrame into a sorted list of valid weather dicts for fast causal lookup."""
+    if weather_df is None or weather_df.empty:
+        return []
+    valid = weather_df[weather_df["weather_missing"] == 0].sort_values("cap_ts")
+    records: list[dict[str, Any]] = []
+    for row in valid.itertuples(index=False):
+        records.append(
+            {
+                "cap_ts": row.cap_ts,
+                "rain_condition": float(row.rain_condition),
+            }
+        )
+    return records
+
+
+def causal_weather_at(weather_records: list[dict[str, Any]], decision_at: pd.Timestamp) -> dict[str, float]:
+    """Strictly causal Open-Meteo weather lookup (`captured_at <= decision_at`, <= 90 min old)."""
+    if not weather_records:
+        return {
+            "rain_condition": 0.0,
+            "rain_onset": 0.0,
+            "weather_age_minutes": float("nan"),
+            "weather_missing": 1.0,
+        }
+    eligible = [r for r in weather_records if r["cap_ts"] <= decision_at]
+    if not eligible:
+        return {
+            "rain_condition": 0.0,
+            "rain_onset": 0.0,
+            "weather_age_minutes": float("nan"),
+            "weather_missing": 1.0,
+        }
+    latest = eligible[-1]
+    age_min = (decision_at - latest["cap_ts"]).total_seconds() / 60.0
+    if age_min > 90.0:
+        return {
+            "rain_condition": 0.0,
+            "rain_onset": 0.0,
+            "weather_age_minutes": float("nan"),
+            "weather_missing": 1.0,
+        }
+    rain_now = float(latest["rain_condition"])
+    rain_onset = 0.0
+    if rain_now == 1.0 and len(eligible) >= 2:
+        prev = eligible[-2]
+        gap_min = (latest["cap_ts"] - prev["cap_ts"]).total_seconds() / 60.0
+        if 0.0 < gap_min <= 180.0 and float(prev["rain_condition"]) == 0.0:
+            rain_onset = 1.0
+    return {
+        "rain_condition": rain_now,
+        "rain_onset": rain_onset,
+        "weather_age_minutes": round(age_min, 2),
+        "weather_missing": 0.0,
+    }
+
+
+def resolve_chronological_splits(
+    obs_df: pd.DataFrame,
+    train_before: str | None = None,
+    test_from: str | None = None,
+    train_days: int | None = None,
+    val_days: int | None = None,
+) -> tuple[pd.Timestamp, pd.Timestamp, dict[str, Any]]:
+    """Determine strict UTC train/validation/test cutoffs."""
+    if train_before and test_from:
+        t_b = utc_ts(train_before)
+        t_f = utc_ts(test_from)
+        if t_b >= t_f:
+            raise ValueError("--train-before must precede --test-from")
+        return t_b, t_f, {"mode": "explicit_cutoffs"}
+
+    unique_dates = sorted(obs_df["local_date"].unique())
+    n_days = len(unique_dates)
+    if n_days < 3:
+        raise ValueError(
+            f"Need at least 3 distinct Beirut local dates for train/val/test splits (found {n_days})"
+        )
+
+    if train_days is not None and val_days is not None:
+        if train_days < 1 or val_days < 1 or train_days + val_days >= n_days:
+            raise ValueError(
+                f"Invalid day counts (train={train_days}, val={val_days}) for {n_days} observed dates"
+            )
+        tr_d, va_d = train_days, val_days
+    else:
+        if n_days == 3:
+            tr_d, va_d = 1, 1
+        elif n_days == 4:
+            tr_d, va_d = 2, 1
+        else:
+            te_d = max(1, min(2, round(0.22 * n_days)))
+            va_d = max(1, min(2, (n_days - te_d) // 3))
+            tr_d = n_days - va_d - te_d
+
+    val_start_date = unique_dates[tr_d]
+    test_start_date = unique_dates[tr_d + va_d]
+    t_b = pd.Timestamp(val_start_date, tz=LOCAL_TZ).tz_convert("UTC")
+    t_f = pd.Timestamp(test_start_date, tz=LOCAL_TZ).tz_convert("UTC")
+    return t_b, t_f, {
+        "mode": "auto_local_days",
+        "total_local_dates": n_days,
+        "train_dates": [str(d) for d in unique_dates[:tr_d]],
+        "val_dates": [str(d) for d in unique_dates[tr_d : tr_d + va_d]],
+        "test_dates": [str(d) for d in unique_dates[tr_d + va_d :]],
+    }
+
+
+def apply_training_free_flow_baseline(
+    obs_df: pd.DataFrame,
+    train_before: pd.Timestamp,
+) -> tuple[pd.DataFrame, dict[str, dict[str, float]]]:
+    """Compute fixed per-leg baseline_ff_sec & baseline_distance_m from TRAINING data ONLY."""
+    df = obs_df.copy()
+    train_only = df[df["req_ts"] < train_before]
+    if train_only.empty:
+        raise ValueError("No observations fall before train_before to establish baselines")
+
+    baselines: dict[str, dict[str, float]] = {}
+    for leg_id, grp in df.groupby("leg_id"):
+        tr_grp = train_only[train_only["leg_id"] == leg_id]
+        if tr_grp.empty:
+            ff_sec = float(grp["expected_free_flow_sec"].iloc[0])
+            base_dist = float(grp["expected_distance_m"].iloc[0])
+            source = "osm_expected_fallback"
+        else:
+            overnight = tr_grp[tr_grp["beirut_dt"].dt.hour < 5]
+            if len(overnight) >= 2:
+                ff_sec = float(overnight["duration_sec"].median())
+                source = "train_overnight_median"
+            else:
+                ff_sec = float(np.percentile(tr_grp["duration_sec"], 5))
+                source = "train_p05"
+            base_dist = float(tr_grp["distance_m"].median())
+        baselines[str(leg_id)] = {
+            "baseline_ff_sec": max(1.0, round(ff_sec, 2)),
+            "baseline_distance_m": max(1.0, round(base_dist, 1)),
+            "source": source,
+        }
+
+    df["baseline_ff_sec"] = df["leg_id"].map(lambda lid: baselines[str(lid)]["baseline_ff_sec"])
+    df["baseline_distance_m"] = df["leg_id"].map(lambda lid: baselines[str(lid)]["baseline_distance_m"])
+    df["delay_ratio"] = df["duration_sec"] / df["baseline_ff_sec"]
+    df["detour_pct"] = (df["distance_m"] - df["baseline_distance_m"]) / df["baseline_distance_m"]
+    df["detour_flag"] = df["detour_pct"].abs() > 0.15
+    df["tier"] = df["delay_ratio"].map(classify_tier).astype(int)
+    return df, baselines
+
+
+def _compute_historical_profile(
+    leg_records: list[dict[str, Any]],
+    cached: dict[str, Any],
+    decision_at: pd.Timestamp,
+) -> dict[str, float]:
+    """Compute prior-day leg history strictly available before decision & cached availability."""
+    dec_local = decision_at.tz_convert(LOCAL_TZ)
+    dec_date = dec_local.date()
+    min_date = (dec_local - pd.Timedelta(days=28)).date()
+    cutoff_avail = min(decision_at, cached["avail_ts"])
+
+    eligible_by_day: dict[Any, list[dict[str, Any]]] = defaultdict(list)
+    for row in leg_records:
+        if row["detour_flag"]:
+            continue
+        rdate = row["local_date"]
+        if not (min_date <= rdate < dec_date):
+            continue
+        if row["avail_ts"] <= cutoff_avail and row["req_ts"] < decision_at:
+            eligible_by_day[rdate].append(row)
+
+    support_days = len(eligible_by_day)
+    if support_days < 1:
+        return {
+            "hist_mean_delay_ratio": float("nan"),
+            "hist_p90_delay_ratio": float("nan"),
+            "hist_change_rate_per_hr": float("nan"),
+            "hist_support_days": 0.0,
+        }
+
+    dec_bucket = dec_local.hour // 2
+    dec_weekend = dec_local.weekday() >= 5
+
+    all_ratios: list[float] = []
+    bucket_ratios: list[float] = []
+    total_changes = 0.0
+    total_exp_hr = 0.0
+    bucket_changes = 0.0
+    bucket_exp_hr = 0.0
+
+    for day_rows in eligible_by_day.values():
+        day_rows.sort(key=lambda r: r["req_ts"])
+        for r in day_rows:
+            all_ratios.append(float(r["delay_ratio"]))
+            rdt = r["beirut_dt"]
+            if (rdt.hour // 2 == dec_bucket) and ((rdt.weekday() >= 5) == dec_weekend):
+                bucket_ratios.append(float(r["delay_ratio"]))
+        for a, b in zip(day_rows, day_rows[1:]):
+            gap_hr = (b["req_ts"] - a["req_ts"]).total_seconds() / 3600.0
+            if 0.0 < gap_hr <= 2.5:
+                chg = is_material_change(
+                    a["duration_sec"], a["delay_ratio"], a["tier"],
+                    b["duration_sec"], b["delay_ratio"], b["tier"],
+                )
+                total_changes += chg
+                total_exp_hr += gap_hr
+                bdt = b["beirut_dt"]
+                if (bdt.hour // 2 == dec_bucket) and ((bdt.weekday() >= 5) == dec_weekend):
+                    bucket_changes += chg
+                    bucket_exp_hr += gap_hr
+
+    broad_mean = float(np.mean(all_ratios))
+    broad_p90 = float(np.percentile(all_ratios, 90))
+    prior_n = 3.0
+    if bucket_ratios:
+        hist_mean = (sum(bucket_ratios) + prior_n * broad_mean) / (len(bucket_ratios) + prior_n)
+        hist_p90 = (float(np.percentile(bucket_ratios, 90)) * len(bucket_ratios) + prior_n * broad_p90) / (
+            len(bucket_ratios) + prior_n
+        )
+    else:
+        hist_mean = broad_mean
+        hist_p90 = broad_p90
+
+    if total_exp_hr > 0:
+        broad_rate = total_changes / total_exp_hr
+        prior_hr = 2.0
+        hist_rate = (bucket_changes + prior_hr * broad_rate) / (bucket_exp_hr + prior_hr)
+    else:
+        hist_rate = float("nan")
+
+    return {
+        "hist_mean_delay_ratio": round(hist_mean, 4),
+        "hist_p90_delay_ratio": round(hist_p90, 4),
+        "hist_change_rate_per_hr": round(hist_rate, 4) if math.isfinite(hist_rate) else float("nan"),
+        "hist_support_days": float(support_days),
+    }
+
+
+def compute_single_leg_feature_row(
+    leg_records: list[dict[str, Any]],
+    cached: dict[str, Any],
+    prev_cached: dict[str, Any] | None,
+    decision_at: pd.Timestamp,
+    weather_ctx: dict[str, float],
+) -> dict[str, Any]:
+    """Shared causal feature vector for both training examples and live replay scoring."""
+    dec_local = decision_at.tz_convert(LOCAL_TZ)
+    hour_float = dec_local.hour + dec_local.minute / 60.0
+    age_min = max(0.0, (decision_at - cached["req_ts"]).total_seconds() / 60.0)
+    delta = (
+        float(cached["delay_ratio"]) - float(prev_cached["delay_ratio"])
+        if prev_cached is not None
+        else 0.0
+    )
+    hist = _compute_historical_profile(leg_records, cached, decision_at)
+    return {
+        "age_minutes": round(age_min, 2),
+        "last_delay_ratio": float(cached["delay_ratio"]),
+        "last_speed_kph": float(cached["live_speed_kph"]) if pd.notna(cached["live_speed_kph"]) else float("nan"),
+        "last_delay_delta": round(delta, 4),
+        "last_tier": float(cached["tier"]),
+        "hour_sin": math.sin(2.0 * math.pi * hour_float / 24.0),
+        "hour_cos": math.cos(2.0 * math.pi * hour_float / 24.0),
+        "day_of_week": float(dec_local.weekday()),
+        "is_weekend": float(dec_local.weekday() >= 5),
+        **hist,
+        **weather_ctx,
+    }
+
+
+def build_supervised_examples(
+    obs_df: pd.DataFrame,
+    weather_records: list[dict[str, Any]],
+    offsets: tuple[int, ...] = (1, 2, 4, 8),
+) -> tuple[pd.DataFrame, dict[str, Any]]:
+    """Build supervised refresh-needed examples across cached lags (excluding detour anomalies)."""
+    non_detour = obs_df[~obs_df["detour_flag"]].copy()
+    excluded_detours = int(obs_df["detour_flag"].sum())
+
+    records_by_leg: dict[str, list[dict[str, Any]]] = defaultdict(list)
+    for rec in non_detour.to_dict("records"):
+        records_by_leg[str(rec["leg_id"])].append(rec)
+
+    # Cache weather lookups per unique snapshot timestamp
+    weather_cache: dict[pd.Timestamp, dict[str, float]] = {}
+    rows: list[dict[str, Any]] = []
+
+    for leg_id, group in sorted(records_by_leg.items()):
+        group.sort(key=lambda r: r["req_ts"])
+        for target_idx, target in enumerate(group):
+            dec_at = target["req_ts"]
+            if dec_at not in weather_cache:
+                weather_cache[dec_at] = causal_weather_at(weather_records, dec_at)
+            w_ctx = weather_cache[dec_at]
+            known = [r for r in group[:target_idx] if r["avail_ts"] < dec_at]
+            if not known:
+                continue
+
+            variants = []
+            for off in offsets:
+                if len(known) < off:
+                    continue
+                cached = known[-off]
+                prev_cached = known[-off - 1] if len(known) > off else None
+                feat = compute_single_leg_feature_row(group, cached, prev_cached, dec_at, w_ctx)
+                label = is_material_change(
+                    float(cached["duration_sec"]),
+                    float(cached["delay_ratio"]),
+                    int(cached["tier"]),
+                    float(target["duration_sec"]),
+                    float(target["delay_ratio"]),
+                    int(target["tier"]),
+                )
+                variants.append(
+                    {
+                        "leg_id": leg_id,
+                        "corridor_id": str(target["corridor_id"]),
+                        "snapshot_id": str(target["snapshot_id"]),
+                        "decision_at": dec_at,
+                        "label_available_at": target["avail_ts"],
+                        "cached_at": cached["req_ts"],
+                        "cached_available_at": cached["avail_ts"],
+                        "local_date": target["local_date"],
+                        "cache_offset": off,
+                        "refresh_needed": int(label),
+                        **feat,
+                    }
+                )
+            if variants:
+                w = 1.0 / len(variants)
+                for v in variants:
+                    v["sample_weight"] = w
+                    rows.append(v)
+
+    examples_df = pd.DataFrame(rows)
+    return examples_df, {
+        "excluded_detour_rows": excluded_detours,
+        "total_examples": len(examples_df),
+        "distinct_targets": int(
+            examples_df[["leg_id", "decision_at"]].drop_duplicates().shape[0]
+        )
+        if not examples_df.empty
+        else 0,
+    }
+
+
+def _build_estimator(family: str):
+    if family == "constant_prior":
+        return DummyClassifier(strategy="prior")
+    if family == "logistic":
+        return make_pipeline(
+            SimpleImputer(strategy="median", keep_empty_features=True),
+            StandardScaler(),
+            LogisticRegression(C=1.0, max_iter=500, random_state=42),
+        )
+    if family == "random_forest":
+        return make_pipeline(
+            SimpleImputer(strategy="constant", fill_value=-1.0, keep_empty_features=True),
+            RandomForestClassifier(
+                n_estimators=120,
+                max_depth=6,
+                max_leaf_nodes=24,
+                min_samples_leaf=10,
+                max_features=0.7,
+                random_state=42,
+                n_jobs=1,
+            ),
+        )
+    if family == "hist_gbdt":
+        return HistGradientBoostingClassifier(
+            max_depth=4,
+            max_leaf_nodes=15,
+            min_samples_leaf=20,
+            l2_regularization=1.0,
+            learning_rate=0.05,
+            max_iter=150,
+            random_state=42,
+        )
+    raise ValueError(f"Unknown model family: {family}")
+
+
+def _fit_estimator(estimator, family: str, X: pd.DataFrame, y: np.ndarray, weights: np.ndarray):
+    if family == "logistic":
+        estimator.fit(X, y, logisticregression__sample_weight=weights)
+    elif family == "random_forest":
+        estimator.fit(X, y, randomforestclassifier__sample_weight=weights)
+    else:
+        estimator.fit(X, y, sample_weight=weights)
+    return estimator
+
+
+def _predict_pos_prob(estimator, X: pd.DataFrame) -> np.ndarray:
+    classes = list(estimator.classes_)
+    if 1 not in classes:
+        return np.zeros(len(X), dtype=float)
+    return estimator.predict_proba(X)[:, classes.index(1)]
+
+
+def _evaluate_probabilities(frame: pd.DataFrame, probs: np.ndarray) -> dict[str, Any]:
+    y = frame["refresh_needed"].to_numpy(dtype=int)
+    ev = frame[["leg_id", "decision_at", "local_date"]].copy()
+    ev["sq_err"] = (probs - y) ** 2
+    ev["p"] = probs
+    ev["y"] = y
+    grouped = ev.groupby(["leg_id", "decision_at", "local_date"], as_index=False).agg(
+        sq_err=("sq_err", "mean"), p=("p", "mean"), y=("y", "mean")
+    )
+    daily = grouped.groupby("local_date")["sq_err"].mean()
+    brier_daily_mean = float(daily.mean())
+    daily_se = float(daily.std(ddof=1) / math.sqrt(len(daily))) if len(daily) > 1 else 0.0
+    p_clip = np.clip(probs, 1e-6, 1.0 - 1e-6)
+    weights = frame["sample_weight"].to_numpy(dtype=float)
+
+    pr_auc = None
+    if len(np.unique(y)) == 2:
+        pr_auc = round(float(average_precision_score(y, probs, sample_weight=weights)), 4)
+
+    bins = []
+    for low in np.linspace(0.0, 0.8, 5):
+        high = low + 0.2
+        mask = (probs >= low) & (probs <= high if low > 0.79 else probs < high)
+        bins.append(
+            {
+                "bin": f"{low:.1f}-{high:.1f}",
+                "count": int(mask.sum()),
+                "mean_pred": round(float(probs[mask].mean()), 4) if mask.any() else None,
+                "observed_rate": round(float(y[mask].mean()), 4) if mask.any() else None,
+            }
+        )
+
+    return {
+        "brier_score": round(brier_daily_mean, 5),
+        "row_brier_score": round(float(brier_score_loss(y, probs, sample_weight=weights)), 5),
+        "daily_standard_error": round(daily_se, 5),
+        "log_loss": round(float(log_loss(y, p_clip, labels=[0, 1], sample_weight=weights)), 5),
+        "pr_auc": pr_auc,
+        "positive_prevalence": round(float(np.average(y, weights=weights)), 4),
+        "calibration_bins": bins,
+    }
+
+
+def train_and_select_models(
+    examples_df: pd.DataFrame,
+    train_before: pd.Timestamp,
+    test_from: pd.Timestamp,
+    min_train_targets: int = 100,
+    min_train_days: int = 2,
+    min_val_targets: int = 30,
+    min_val_days: int = 1,
+) -> tuple[dict[str, Any], list[dict[str, Any]], dict[str, Any]]:
+    """Train 4 model families x 3 feature sets chronologically, freeze best on validation, evaluate test."""
+    dec = examples_df["decision_at"]
+    avail = examples_df["label_available_at"]
+    train_df = examples_df[(dec < train_before) & (avail < train_before)].copy()
+    val_df = examples_df[(dec >= train_before) & (dec < test_from) & (avail < test_from)].copy()
+    test_df = examples_df[dec >= test_from].copy()
+
+    if train_df.empty or val_df.empty or test_df.empty:
+        raise ValueError(
+            f"Empty partition (train={len(train_df)}, val={len(val_df)}, test={len(test_df)}). "
+            "Collect more days or adjust split cutoffs."
+        )
+
+    def _part_stats(df: pd.DataFrame) -> dict[str, int]:
+        return {
+            "rows": int(len(df)),
+            "unique_targets": int(df[["leg_id", "decision_at"]].drop_duplicates().shape[0]),
+            "days": int(df["local_date"].nunique()),
+            "positive_rows": int((df["refresh_needed"] == 1).sum()),
+        }
+
+    part_info = {
+        "train": _part_stats(train_df),
+        "validation": _part_stats(val_df),
+        "test": _part_stats(test_df),
+    }
+
+    y_train = train_df["refresh_needed"].to_numpy(dtype=int)
+    w_train = train_df["sample_weight"].to_numpy(dtype=float)
+
+    enough = (
+        part_info["train"]["unique_targets"] >= min_train_targets
+        and part_info["train"]["days"] >= min_train_days
+        and part_info["validation"]["unique_targets"] >= min_val_targets
+        and part_info["validation"]["days"] >= min_val_days
+        and len(np.unique(y_train)) == 2
+    )
+
+    candidate_specs: list[tuple[str, str, list[str]]] = [("constant_prior", "core", CORE_FEATURES)]
+    for feat_name, cols in FEATURE_SETS.items():
+        for family in ("logistic", "random_forest", "hist_gbdt"):
+            candidate_specs.append((family, feat_name, cols))
+
+    records: list[dict[str, Any]] = []
+    artifacts: dict[str, dict[str, Any]] = {}
+
+    for family, feat_name, cols in candidate_specs:
+        cid = f"{family}__{feat_name}" if family != "constant_prior" else "constant_prior"
+        eligible = enough or family == "constant_prior"
+        effective_family = family if eligible else "constant_prior"
+        est = _fit_estimator(_build_estimator(effective_family), effective_family, train_df[cols], y_train, w_train)
+
+        tr_metrics = _evaluate_probabilities(train_df, _predict_pos_prob(est, train_df[cols]))
+        va_metrics = _evaluate_probabilities(val_df, _predict_pos_prob(est, val_df[cols]))
+
+        rec = {
+            "candidate_id": cid,
+            "model_family": family,
+            "effective_model_family": effective_family,
+            "feature_set": feat_name,
+            "feature_count": len(cols) if eligible and family != "constant_prior" else 0,
+            "eligible": eligible,
+            "train_brier": tr_metrics["brier_score"],
+            "val_brier": va_metrics["brier_score"],
+            "val_daily_se": va_metrics["daily_standard_error"],
+            "val_pr_auc": va_metrics["pr_auc"],
+            "val_log_loss": va_metrics["log_loss"],
+        }
+        records.append(rec)
+        artifacts[cid] = {
+            "candidate_id": cid,
+            "model_family": effective_family,
+            "feature_set": feat_name,
+            "features": cols,
+            "estimator": est,
+            "eligible": eligible,
+            "train_before": train_before.isoformat(),
+            "test_from": test_from.isoformat(),
+            "val_metrics": va_metrics,
+        }
+
+    eligible_recs = [r for r in records if r["eligible"]]
+    best_rec = min(eligible_recs, key=lambda r: r["val_brier"])
+    tol = max(0.002, float(best_rec["val_daily_se"]))
+    threshold = float(best_rec["val_brier"]) + tol
+    competitive = [r for r in eligible_recs if float(r["val_brier"]) <= threshold]
+    selected_rec = min(
+        competitive,
+        key=lambda r: (
+            COMPLEXITY_RANK[r["model_family"]],
+            r["feature_count"],
+            r["val_brier"],
+        ),
+    )
+
+    chosen_artifact = artifacts[selected_rec["candidate_id"]]
+    baseline_artifact = artifacts["constant_prior"]
+
+    # Freeze selection before touching final held-out test set
+    chosen_test_metrics = _evaluate_probabilities(
+        test_df, _predict_pos_prob(chosen_artifact["estimator"], test_df[chosen_artifact["features"]])
+    )
+    baseline_test_metrics = _evaluate_probabilities(
+        test_df, _predict_pos_prob(baseline_artifact["estimator"], test_df[baseline_artifact["features"]])
+    )
+
+    summary = {
+        "data_sufficient_for_ml": enough,
+        "evidence_floors": {
+            "min_train_targets": min_train_targets,
+            "min_train_days": min_train_days,
+            "min_val_targets": min_val_targets,
+            "min_val_days": min_val_days,
+        },
+        "partitions": part_info,
+        "selected_candidate": selected_rec["candidate_id"],
+        "selection_rule": f"Simplest eligible candidate within max(0.002, val_daily_se={tol:.5f}) of best val Brier",
+        "selected_validation_metrics": chosen_artifact["val_metrics"],
+        "selected_test_metrics": chosen_test_metrics,
+        "baseline_test_metrics": baseline_test_metrics,
+    }
+    return chosen_artifact, records, summary
+
+
+def replay_corridor_policies(
+    config: dict[str, Any],
+    obs_df: pd.DataFrame,
+    weather_records: list[dict[str, Any]],
+    selected_artifact: dict[str, Any],
+    test_from: pd.Timestamp,
+    budget_fractions: tuple[float, ...] = (0.10, 0.20, 0.35, 0.50, 0.75, 1.00),
+    random_seeds: tuple[int, ...] = (42, 43, 44, 45, 46),
+) -> tuple[list[dict[str, Any]], dict[str, Any]]:
+    """Replay Fixed, Oldest-First, and ML policies at corridor-level billing with time-weighted metrics."""
+    corridors = config["corridors"]
+    corridor_ids = [c["corridor_id"] for c in corridors]
+    corridor_legs: dict[str, list[str]] = {
+        c["corridor_id"]: [leg["leg_id"] for leg in c["legs"]] for c in corridors
+    }
+    leg_length_m: dict[str, float] = {}
+    for c in corridors:
+        for leg in c["legs"]:
+            leg_length_m[leg["leg_id"]] = float(leg["expected_distance_m"])
+    all_legs = sorted(leg_length_m)
+    total_target_len_m = sum(leg_length_m.values())
+
+    # Greedy spatial ordering of corridors by marginal unique directed edge length
+    remaining_cids = list(corridor_ids)
+    covered_edges: set[int] = set()
+    corridor_edges = {
+        c["corridor_id"]: {eid for leg in c["legs"] for eid in leg["edge_ids"]} for c in corridors
+    }
+    edge_len_lookup: dict[int, float] = {}
+    for c in corridors:
+        for leg in c["legs"]:
+            per_e = float(leg["expected_distance_m"]) / max(1, len(leg["edge_ids"]))
+            for eid in leg["edge_ids"]:
+                edge_len_lookup.setdefault(eid, per_e)
+    spatial_order: list[str] = []
+    while remaining_cids:
+        best_cid = max(
+            remaining_cids,
+            key=lambda cid: sum(edge_len_lookup[e] for e in (corridor_edges[cid] - covered_edges)),
+        )
+        spatial_order.append(best_cid)
+        covered_edges.update(corridor_edges[best_cid])
+        remaining_cids.remove(best_cid)
+
+    # Index pre-test history per leg so warm-start history is known only up to test_from
+    pre_test_df = obs_df[(obs_df["req_ts"] < test_from) & (~obs_df["detour_flag"])].copy()
+    pre_test_by_leg: dict[str, list[dict[str, Any]]] = defaultdict(list)
+    for rec in pre_test_df.to_dict("records"):
+        pre_test_by_leg[str(rec["leg_id"])].append(rec)
+    for lid in pre_test_by_leg:
+        pre_test_by_leg[lid].sort(key=lambda r: r["req_ts"])
+
+    # Organize test snapshots chronologically
+    test_df = obs_df[obs_df["req_ts"] >= test_from].copy()
+    if test_df.empty:
+        raise ValueError("No test-period observations available for replay")
+
+    snap_groups: dict[str, list[dict[str, Any]]] = defaultdict(list)
+    snap_ts_map: dict[str, pd.Timestamp] = {}
+    for rec in test_df.to_dict("records"):
+        sid = str(rec["snapshot_id"])
+        snap_groups[sid].append(rec)
+        if sid not in snap_ts_map or rec["req_ts"] < snap_ts_map[sid]:
+            snap_ts_map[sid] = rec["req_ts"]
+
+    ordered_snaps = sorted(snap_ts_map.keys(), key=lambda sid: snap_ts_map[sid])
+    snap_times = [snap_ts_map[sid] for sid in ordered_snaps]
+    n_snaps = len(ordered_snaps)
+    test_span_days = max(
+        1.0,
+        (snap_times[-1] - snap_times[0]).total_seconds() / 86400.0
+        + (0.04 if n_snaps > 1 else 1.0),
+    )
+
+    # Time-weights (Audit Fix #4): elapsed minutes between snapshot k and snapshot k+1
+    raw_dts = [
+        min(360.0, max(1.0, (snap_times[i + 1] - snap_times[i]).total_seconds() / 60.0))
+        for i in range(n_snaps - 1)
+    ]
+    default_dt = float(np.median(raw_dts)) if raw_dts else 30.0
+    dt_minutes = raw_dts + [default_dt]
+    total_eval_minutes = sum(dt_minutes)
+
+    # Build reference lookup per snapshot
+    snap_ref: list[dict[str, dict[str, Any]]] = []
+    snap_corridor_obs: list[dict[str, list[dict[str, Any]]]] = []
+    for sid in ordered_snaps:
+        by_leg: dict[str, dict[str, Any]] = {}
+        by_cor: dict[str, list[dict[str, Any]]] = defaultdict(list)
+        for rec in snap_groups[sid]:
+            by_leg[str(rec["leg_id"])] = rec
+            by_cor[str(rec["corridor_id"])].append(rec)
+        snap_ref.append(by_leg)
+        snap_corridor_obs.append(by_cor)
+
+    # Count reference change onset timestamps for detection-delay evaluation
+    ref_changes: list[dict[str, Any]] = []
+    last_ref_state: dict[str, dict[str, Any]] = {}
+    for k, by_leg in enumerate(snap_ref):
+        t_k = snap_times[k]
+        for lid, rec in by_leg.items():
+            if rec["detour_flag"]:
+                continue
+            prev = last_ref_state.get(lid)
+            if prev is not None:
+                if is_material_change(
+                    float(prev["duration_sec"]),
+                    float(prev["delay_ratio"]),
+                    int(prev["tier"]),
+                    float(rec["duration_sec"]),
+                    float(rec["delay_ratio"]),
+                    int(rec["tier"]),
+                ):
+                    ref_changes.append({"leg_id": lid, "changed_at": t_k, "snap_idx": k})
+            last_ref_state[lid] = rec
+
+    est = selected_artifact["estimator"]
+    feat_cols = selected_artifact["features"]
+    full_calls = len(corridors) * n_snaps
+
+    def _run_one_policy(
+        policy_name: str,
+        budget_fraction: float,
+        seed: int = 42,
+    ) -> dict[str, Any]:
+        total_budget = int(round(budget_fraction * full_calls))
+        # Policy state: ONLY receives observations from corridors this policy selected (avail <= t)
+        # Pre-test history is empty for cold-start? Actually cold start begins at test_from
+        # (only prior-day history before test_from is allowed in features if observed; cache starts fresh or seeded?
+        # Starting cache fresh at test_from treats all policies identically on cold start & measures coverage!).
+        policy_history: dict[str, list[dict[str, Any]]] = {
+            lid: list(pre_test_by_leg[lid]) for lid in all_legs
+        }
+        latest_cached: dict[str, dict[str, Any]] = {}
+        prev_cached: dict[str, dict[str, Any]] = {}
+
+        rng = np.random.default_rng(seed)
+        if policy_name == "random_fixed":
+            order = list(corridor_ids)
+            rng.shuffle(order)
+        else:
+            order = list(spatial_order)
+        cursor = 0
+        spent = 0
+        last_sentinel_hour = None
+
+        outdated_min_len = 0.0
+        unknown_min_len = 0.0
+        fresh60_min_len = 0.0
+        supported_ref_min_len = 0.0
+        eta_err_min_len = 0.0
+        eta_pct_err_min_len = 0.0
+        known_ref_min_len = 0.0
+        obs_times_by_leg: dict[str, list[pd.Timestamp]] = defaultdict(list)
+
+        for k in range(n_snaps):
+            t_k = snap_times[k]
+            dt_k = dt_minutes[k]
+            earned = int(((k + 1) * total_budget) // n_snaps)
+            quota = min(len(corridors), max(0, earned - spent))
+
+            chosen_cids: list[str] = []
+            if quota > 0:
+                if policy_name in ("random_fixed", "optimized_fixed"):
+                    for _ in range(quota):
+                        chosen_cids.append(order[cursor % len(order)])
+                        cursor += 1
+                elif policy_name == "optimized_oldest_first":
+                    scores = []
+                    for cid in corridor_ids:
+                        gain = 0.0
+                        for lid in corridor_legs[cid]:
+                            c_obs = latest_cached.get(lid)
+                            age_m = 1440.0 if c_obs is None else max(0.0, (t_k - c_obs["req_ts"]).total_seconds() / 60.0)
+                            gain += leg_length_m[lid] * age_m
+                        scores.append((gain, cid))
+                    scores.sort(key=lambda item: (-item[0], item[1]))
+                    chosen_cids = [cid for _, cid in scores[:quota]]
+                elif policy_name == "optimized_ml":
+                    w_ctx = causal_weather_at(weather_records, t_k)
+                    # Budgeted oldest-corridor sentinel every 3 hours (180 min)
+                    hour_block = int(t_k.timestamp() // (3 * 3600))
+                    remaining_cids_ml = list(corridor_ids)
+                    if last_sentinel_hour != hour_block and quota >= 1:
+                        stalest_cid = max(
+                            remaining_cids_ml,
+                            key=lambda cid: sum(
+                                leg_length_m[lid]
+                                * (
+                                    1440.0
+                                    if lid not in latest_cached
+                                    else max(0.0, (t_k - latest_cached[lid]["req_ts"]).total_seconds() / 60.0)
+                                )
+                                for lid in corridor_legs[cid]
+                            ),
+                        )
+                        chosen_cids.append(stalest_cid)
+                        remaining_cids_ml.remove(stalest_cid)
+                        last_sentinel_hour = hour_block
+
+                    slots_left = quota - len(chosen_cids)
+                    if slots_left > 0:
+                        # Leg-level ML prediction -> corridor-level expected refresh gain
+                        feat_rows = []
+                        feat_lids = []
+                        leg_probs: dict[str, float] = {}
+                        for lid in all_legs:
+                            c_obs = latest_cached.get(lid)
+                            if c_obs is None:
+                                leg_probs[lid] = 1.0
+                            else:
+                                feat_rows.append(
+                                    compute_single_leg_feature_row(
+                                        policy_history[lid],
+                                        c_obs,
+                                        prev_cached.get(lid),
+                                        t_k,
+                                        w_ctx,
+                                    )
+                                )
+                                feat_lids.append(lid)
+                        if feat_rows:
+                            probs = _predict_pos_prob(est, pd.DataFrame(feat_rows)[feat_cols])
+                            for lid, p_val in zip(feat_lids, probs):
+                                leg_probs[lid] = float(p_val)
+
+                        corridor_scores = []
+                        for cid in remaining_cids_ml:
+                            gain = sum(leg_length_m[lid] * leg_probs[lid] for lid in corridor_legs[cid])
+                            corridor_scores.append((gain, cid))
+                        corridor_scores.sort(key=lambda item: (-item[0], item[1]))
+                        chosen_cids.extend(cid for _, cid in corridor_scores[:slots_left])
+
+            # Execute selected corridor calls -> reveal returned observations
+            for cid in chosen_cids:
+                spent += 1
+                for obs in snap_corridor_obs[k].get(cid, []):
+                    lid = str(obs["leg_id"])
+                    if lid in latest_cached:
+                        prev_cached[lid] = latest_cached[lid]
+                    latest_cached[lid] = obs
+                    obs_times_by_leg[lid].append(t_k)
+                    if not obs["detour_flag"]:
+                        policy_history[lid].append(obs)
+
+            # Evaluate time-weighted state on hidden reference at snapshot k
+            ref_by_leg = snap_ref[k]
+            for lid, ref in ref_by_leg.items():
+                if ref["detour_flag"]:
+                    continue
+                w_len = leg_length_m[lid] * dt_k
+                supported_ref_min_len += w_len
+                c_obs = latest_cached.get(lid)
+                if c_obs is None:
+                    unknown_min_len += w_len
+                    outdated_min_len += w_len
+                else:
+                    age_m = max(0.0, (t_k - c_obs["req_ts"]).total_seconds() / 60.0)
+                    if age_m <= 60.0:
+                        fresh60_min_len += w_len
+                    chg = is_material_change(
+                        float(c_obs["duration_sec"]),
+                        float(c_obs["delay_ratio"]),
+                        int(c_obs["tier"]),
+                        float(ref["duration_sec"]),
+                        float(ref["delay_ratio"]),
+                        int(ref["tier"]),
+                    )
+                    if chg:
+                        outdated_min_len += w_len
+                    abs_err = abs(float(c_obs["duration_sec"]) - float(ref["duration_sec"]))
+                    pct_err = abs_err / max(1.0, float(ref["duration_sec"])) * 100.0
+                    eta_err_min_len += abs_err * w_len
+                    eta_pct_err_min_len += pct_err * w_len
+                    known_ref_min_len += w_len
+
+        # Detection delay for reference changes
+        delays = []
+        detected_60 = 0
+        for chg_ev in ref_changes:
+            lid = chg_ev["leg_id"]
+            t_chg = chg_ev["changed_at"]
+            obs_after = [ts for ts in obs_times_by_leg.get(lid, []) if ts >= t_chg]
+            if obs_after:
+                d_min = (obs_after[0] - t_chg).total_seconds() / 60.0
+                delays.append(d_min)
+                if d_min <= 60.0:
+                    detected_60 += 1
+
+        proj_30d_calls = spent * (30.0 / test_span_days)
+        mapbox_usd = max(0.0, (proj_30d_calls - 10000.0) / 1000.0 * 2.0)
+        google_pro_usd = max(0.0, (proj_30d_calls - 5000.0) / 1000.0 * 10.0)
+
+        return {
+            "budget_fraction": round(budget_fraction, 2),
+            "policy": policy_name,
+            "allowed_calls": total_budget,
+            "actual_api_calls": spent,
+            "projected_30d_calls": round(proj_30d_calls, 1),
+            "projected_30d_mapbox_usd": round(mapbox_usd, 2),
+            "projected_30d_google_pro_usd": round(google_pro_usd, 2),
+            "time_weighted_outdated_rate": round(outdated_min_len / max(1e-9, supported_ref_min_len), 4),
+            "time_weighted_unknown_rate": round(unknown_min_len / max(1e-9, supported_ref_min_len), 4),
+            "fresh_60min_fraction": round(fresh60_min_len / max(1e-9, supported_ref_min_len), 4),
+            "eta_mae_sec": round(eta_err_min_len / max(1e-9, known_ref_min_len), 2) if known_ref_min_len > 0 else None,
+            "eta_mape_pct": round(eta_pct_err_min_len / max(1e-9, known_ref_min_len), 2) if known_ref_min_len > 0 else None,
+            "mean_detection_delay_min": round(float(np.mean(delays)), 1) if delays else None,
+            "change_detected_within_60m_pct": round(detected_60 / max(1, len(ref_changes)), 4) if ref_changes else None,
+        }
+
+    rows: list[dict[str, Any]] = []
+    for frac in budget_fractions:
+        # Average random_fixed across multiple seeds
+        rand_runs = [_run_one_policy("random_fixed", frac, seed=s) for s in random_seeds]
+        avg_rand = dict(rand_runs[0])
+        for key in (
+            "actual_api_calls",
+            "projected_30d_calls",
+            "projected_30d_mapbox_usd",
+            "projected_30d_google_pro_usd",
+            "time_weighted_outdated_rate",
+            "time_weighted_unknown_rate",
+            "fresh_60min_fraction",
+            "eta_mae_sec",
+            "eta_mape_pct",
+            "mean_detection_delay_min",
+            "change_detected_within_60m_pct",
+        ):
+            vals = [r[key] for r in rand_runs if r[key] is not None]
+            avg_rand[key] = round(float(np.mean(vals)), 4) if vals else None
+        rows.append(avg_rand)
+
+        for pol in ("optimized_fixed", "optimized_oldest_first", "optimized_ml"):
+            rows.append(_run_one_policy(pol, frac))
+
+    meta = {
+        "test_snapshots": n_snaps,
+        "test_span_days": round(test_span_days, 2),
+        "total_eval_minutes": round(total_eval_minutes, 1),
+        "corridor_count": len(corridors),
+        "leg_count": len(all_legs),
+        "total_directed_km": round(total_target_len_m / 1000.0, 2),
+        "reference_change_events": len(ref_changes),
+    }
+    return rows, meta
+
+
+def _render_study_plots(
+    policy_df: pd.DataFrame,
+    selected_artifact: dict[str, Any],
+    output_dir: Path,
+    learning_df: pd.DataFrame | None = None,
+) -> None:
+    # 1. Budget Tradeoff (Outdated Rate, ETA MAE, Freshness 60m)
+    fig, axes = plt.subplots(1, 3, figsize=(16, 5))
+    styles = {
+        "random_fixed": ("o--", "#64748b", "Random Corridors + Fixed"),
+        "optimized_fixed": ("s-", "#2563eb", "Optimized Corridors + Fixed"),
+        "optimized_oldest_first": ("^-", "#059669", "Optimized + Oldest-First"),
+        "optimized_ml": ("D-", "#dc2626", "Optimized + ML Refresh"),
+    }
+    for pol, (fmt, color, label) in styles.items():
+        sub = policy_df[policy_df["policy"] == pol].sort_values("budget_fraction")
+        x = sub["budget_fraction"] * 100.0
+        axes[0].plot(x, sub["time_weighted_outdated_rate"] * 100.0, fmt, color=color, label=label, linewidth=2)
+        axes[1].plot(x, sub["eta_mae_sec"], fmt, color=color, label=label, linewidth=2)
+        axes[2].plot(x, sub["fresh_60min_fraction"] * 100.0, fmt, color=color, label=label, linewidth=2)
+
+    axes[0].set(xlabel="Budget (% of Full Polling)", ylabel="Time-Weighted Outdated / Unknown (%)", title="Outdated Rate (Lower is Better)")
+    axes[1].set(xlabel="Budget (% of Full Polling)", ylabel="Known Corridor ETA MAE (sec)", title="Live ETA Error (Lower is Better)")
+    axes[2].set(xlabel="Budget (% of Full Polling)", ylabel="Observed Within 60 Min (%)", title="60-Minute Freshness (Higher is Better)")
+    for ax in axes:
+        ax.grid(alpha=0.25)
+        ax.legend(fontsize=8)
+    fig.suptitle(f"Greater Beirut Directed Corridors — Policy Budget Tradeoff ({selected_artifact['candidate_id']})", fontsize=12)
+    fig.tight_layout()
+    fig.savefig(output_dir / "budget_tradeoff.png", dpi=160)
+    plt.close(fig)
+
+    # 2. Calibration Curve
+    bins = [b for b in selected_artifact["val_metrics"]["calibration_bins"] if b["count"] > 0 and b["mean_pred"] is not None]
+    if bins:
+        fig, ax = plt.subplots(figsize=(6, 5.5))
+        ax.plot([0, 1], [0, 1], "--", color="#64748b", label="Perfect Calibration")
+        ax.plot([b["mean_pred"] for b in bins], [b["observed_rate"] for b in bins], "o-", color="#2563eb", linewidth=2, label=selected_artifact["candidate_id"])
+        ax.set(xlabel="Predicted Refresh Probability", ylabel="Observed Change Frequency", title="Validation Reliability Diagram", xlim=(0, 1), ylim=(0, 1))
+        ax.grid(alpha=0.25)
+        ax.legend()
+        fig.tight_layout()
+        fig.savefig(output_dir / "model_calibration.png", dpi=150)
+        plt.close(fig)
+
+    # 3. Learning Curve (if computed)
+    if learning_df is not None and not learning_df.empty:
+        fig, axes = plt.subplots(1, 2, figsize=(12, 4.8))
+        axes[0].plot(learning_df["train_days"], learning_df["selected_test_brier"], "o-", color="#dc2626", label="Selected ML Model")
+        axes[0].plot(learning_df["train_days"], learning_df["baseline_test_brier"], "s--", color="#64748b", label="Constant Prior")
+        axes[0].set(xlabel="Training Days Collected", ylabel="Held-Out Test Brier Score", title="Model Probability Calibration vs. Training Days")
+        axes[0].grid(alpha=0.25)
+        axes[0].legend()
+
+        axes[1].plot(learning_df["train_days"], learning_df["ml_outdated_at_35pct"] * 100.0, "o-", color="#dc2626", label="Optimized + ML (35% budget)")
+        axes[1].plot(learning_df["train_days"], learning_df["oldest_outdated_at_35pct"] * 100.0, "^--", color="#059669", label="Oldest-First (35% budget)")
+        axes[1].set(xlabel="Training Days Collected", ylabel="Time-Weighted Outdated Rate (%)", title="Scheduling Quality vs. Training Days (35% Budget)")
+        axes[1].grid(alpha=0.25)
+        axes[1].legend()
+        fig.tight_layout()
+        fig.savefig(output_dir / "learning_curve.png", dpi=150)
+        plt.close(fig)
+
+
+def run_corridor_study(
+    config_path: Path = DEFAULT_CORRIDORS_CONFIG,
+    data_dir: Path | None = None,
+    git_ref: str | None = None,
+    output_dir: Path = DEFAULT_OUTPUT_DIR,
+    train_before: str | None = None,
+    test_from: str | None = None,
+    min_train_days: int = 2,
+    min_val_days: int = 1,
+    min_train_targets: int = 100,
+    min_val_targets: int = 30,
+    budget_fractions: tuple[float, ...] = (0.10, 0.20, 0.35, 0.50, 0.75, 1.00),
+    compute_learning_curve: bool = False,
+    plot: bool = True,
+) -> dict[str, Any]:
+    """Run the full Greater Beirut corridor ML training, selection, replay & report generation."""
+    output_dir = Path(output_dir)
+    output_dir.mkdir(parents=True, exist_ok=True)
+
+    config, obs_df, weather_df = load_corridor_dataset(config_path, data_dir, git_ref)
+    weather_records = build_weather_lookup(weather_df)
+
+    t_b, t_f, split_meta = resolve_chronological_splits(obs_df, train_before, test_from)
+    obs_df, baselines = apply_training_free_flow_baseline(obs_df, t_b)
+    examples_df, prep_meta = build_supervised_examples(obs_df, weather_records)
+
+    chosen_artifact, model_records, train_summary = train_and_select_models(
+        examples_df,
+        t_b,
+        t_f,
+        min_train_targets=min_train_targets,
+        min_train_days=min_train_days,
+        min_val_targets=min_val_targets,
+        min_val_days=min_val_days,
+    )
+
+    policy_rows, replay_meta = replay_corridor_policies(
+        config, obs_df, weather_records, chosen_artifact, t_f, budget_fractions=budget_fractions
+    )
+
+    # Optional prefix learning curve on fixed final validation+test cutoffs
+    learning_rows: list[dict[str, Any]] = []
+    if compute_learning_curve:
+        unique_dates = sorted(obs_df["local_date"].unique())
+        train_dates = [d for d in unique_dates if pd.Timestamp(d, tz=LOCAL_TZ).tz_convert("UTC") < t_b]
+        if len(train_dates) >= 2:
+            for k_days in range(1, len(train_dates) + 1):
+                prefix_start = pd.Timestamp(train_dates[-k_days], tz=LOCAL_TZ).tz_convert("UTC")
+                sub_obs = obs_df[obs_df["req_ts"] >= prefix_start].copy()
+                sub_obs, _ = apply_training_free_flow_baseline(sub_obs, t_b)
+                sub_ex, _ = build_supervised_examples(sub_obs, weather_records)
+                sub_art, _, sub_sum = train_and_select_models(
+                    sub_ex,
+                    t_b,
+                    t_f,
+                    min_train_targets=min_train_targets,
+                    min_train_days=min_train_days,
+                    min_val_targets=min_val_targets,
+                    min_val_days=min_val_days,
+                )
+                sub_pol, _ = replay_corridor_policies(
+                    config, sub_obs, weather_records, sub_art, t_f, budget_fractions=(0.35,)
+                )
+                ml_row = next(r for r in sub_pol if r["policy"] == "optimized_ml")
+                old_row = next(r for r in sub_pol if r["policy"] == "optimized_oldest_first")
+                learning_rows.append(
+                    {
+                        "train_days": k_days,
+                        "selected_candidate": sub_sum["selected_candidate"],
+                        "selected_test_brier": sub_sum["selected_test_metrics"]["brier_score"],
+                        "baseline_test_brier": sub_sum["baseline_test_metrics"]["brier_score"],
+                        "ml_outdated_at_35pct": ml_row["time_weighted_outdated_rate"],
+                        "oldest_outdated_at_35pct": old_row["time_weighted_outdated_rate"],
+                    }
+                )
+
+    model_df = pd.DataFrame(model_records)
+    policy_df = pd.DataFrame(policy_rows)
+    learning_df = pd.DataFrame(learning_rows) if learning_rows else None
+
+    model_df.to_csv(output_dir / "model_comparison.csv", index=False)
+    policy_df.to_csv(output_dir / "policy_comparison.csv", index=False)
+    pd.DataFrame(chosen_artifact["val_metrics"]["calibration_bins"]).to_csv(
+        output_dir / "calibration_bins.csv", index=False
+    )
+    if learning_df is not None:
+        learning_df.to_csv(output_dir / "learning_curve.csv", index=False)
+
+    dump(chosen_artifact, output_dir / "selected_model.joblib")
+
+    if plot:
+        _render_study_plots(policy_df, chosen_artifact, output_dir, learning_df)
+
+    report = {
+        "corridors_version": config["corridors_version"],
+        "graph_version": config["graph_version"],
+        "split": {"train_before": t_b.isoformat(), "test_from": t_f.isoformat(), **split_meta},
+        "preparation": prep_meta,
+        "training": train_summary,
+        "replay": replay_meta,
+        "baselines_sample_count": len(baselines),
+        "models": model_records,
+        "policies": policy_rows,
+        "learning_curve": learning_rows,
+    }
+    (output_dir / "report.json").write_text(json.dumps(report, indent=2), encoding="utf-8")
+
+    # Write concise human-readable STUDY_SUMMARY.md
+    lines = [
+        "# Greater Beirut Directed-Corridor Traffic Study",
+        "",
+        f"- **Corridors Version:** `{config['corridors_version']}` ({replay_meta['corridor_count']} directed routes, {replay_meta['leg_count']} legs, {replay_meta['total_directed_km']} km)",
+        f"- **Selected Model:** `{train_summary['selected_candidate']}` (sufficient data: `{train_summary['data_sufficient_for_ml']}`)",
+        f"- **Held-Out Test Brier:** `{train_summary['selected_test_metrics']['brier_score']}` vs. Constant Prior `{train_summary['baseline_test_metrics']['brier_score']}`",
+        "",
+        "## Policy Budget Tradeoff (Time-Weighted on Held-Out Test)",
+        "",
+        "| Budget | Policy | API Calls | Outdated Rate | ETA MAE (s) | 60m Freshness |",
+        "| ---: | --- | ---: | ---: | ---: | ---: |",
+    ]
+    for r in policy_rows:
+        mae = f"{r['eta_mae_sec']:.1f}" if r["eta_mae_sec"] is not None else "n/a"
+        lines.append(
+            f"| {r['budget_fraction']:.0%} | {r['policy']} | {r['actual_api_calls']} | "
+            f"{r['time_weighted_outdated_rate']:.1%} | {mae} | {r['fresh_60min_fraction']:.1%} |"
+        )
+    (output_dir / "STUDY_SUMMARY.md").write_text("\n".join(lines) + "\n", encoding="utf-8")
+    return report
+
+
+def main() -> None:
+    parser = argparse.ArgumentParser(description=__doc__)
+    src = parser.add_mutually_exclusive_group(required=True)
+    src.add_argument("--data-dir", type=Path, help="Local directory containing observations.csv and weather.csv")
+    src.add_argument("--git-ref", help="Git ref (e.g., origin/data-collection) to read data/beirut_corridors_live/*")
+    parser.add_argument("--config", type=Path, default=DEFAULT_CORRIDORS_CONFIG)
+    parser.add_argument("--output", type=Path, default=DEFAULT_OUTPUT_DIR)
+    parser.add_argument("--train-before", help="Explicit UTC/ISO train cutoff")
+    parser.add_argument("--test-from", help="Explicit UTC/ISO test cutoff")
+    parser.add_argument("--min-train-days", type=int, default=2)
+    parser.add_argument("--min-val-days", type=int, default=1)
+    parser.add_argument("--min-train-targets", type=int, default=100)
+    parser.add_argument("--min-val-targets", type=int, default=30)
+    parser.add_argument("--budget-fractions", type=float, nargs="+", default=[0.10, 0.20, 0.35, 0.50, 0.75, 1.00])
+    parser.add_argument("--learning-curve", action="store_true")
+    parser.add_argument("--no-plot", action="store_true")
+    args = parser.parse_args()
+
+    try:
+        report = run_corridor_study(
+            config_path=args.config,
+            data_dir=args.data_dir,
+            git_ref=args.git_ref,
+            output_dir=args.output,
+            train_before=args.train_before,
+            test_from=args.test_from,
+            min_train_days=args.min_train_days,
+            min_val_days=args.min_val_days,
+            min_train_targets=args.min_train_targets,
+            min_val_targets=args.min_val_targets,
+            budget_fractions=tuple(args.budget_fractions),
+            compute_learning_curve=args.learning_curve,
+            plot=not args.no_plot,
+        )
+    except (OSError, ValueError, RuntimeError) as err:
+        parser.exit(1, f"Corridor study error: {err}\n")
+
+    print(f"Selected candidate: {report['training']['selected_candidate']}")
+    print(
+        f"Test Brier: {report['training']['selected_test_metrics']['brier_score']} "
+        f"(Constant Prior: {report['training']['baseline_test_metrics']['brier_score']})"
+    )
+    print(f"Study artifacts saved to: {args.output.resolve()}")
+
+
+if __name__ == "__main__":
+    main()

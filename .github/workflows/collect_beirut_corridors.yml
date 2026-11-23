@@ -2,13 +2,12 @@ name: Collect Greater Beirut Corridors
 
 on:
   schedule:
-    # Beirut winter time is EET (UTC+2). All cron hours below are in UTC with :07 / :37 offset
-    # to avoid top-of-hour GitHub Actions scheduler delays:
-    # - :07 UTC 1, 5-17, 20, 22 => Beirut 03:07, 07:07..19:07 (hourly), 22:07, 00:07 (16 slots/day)
-    # - :37 UTC 4-7, 13-18      => Beirut 06:37..09:37 & 15:37..20:37 (10 rush-hour half-hour slots/day)
+    # Beirut winter time is EET (UTC+2). Pure single-operator POSIX UTC crons (no mixed comma+range)
     # Total: 26 snapshots/day * 30 corridors = 780 requests/day (7,020 over 9 days < 10,000 free cap)
-    - cron: "7 1,5-17,20,22 * * *"
-    - cron: "37 4-7,13-18 * * *"
+    - cron: "7 5-17 * * *"      # Beirut 07:07..19:07 hourly (13 slots)
+    - cron: "7 1,20,22 * * *"   # Beirut 03:07, 22:07, 00:07 (3 slots)
+    - cron: "37 4-7 * * *"      # Beirut 06:37..09:37 morning rush (4 slots)
+    - cron: "37 13-18 * * *"    # Beirut 15:37..20:37 evening rush (6 slots)
   workflow_dispatch:
     inputs:
       provider:

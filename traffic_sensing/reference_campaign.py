@@ -1,9 +1,14 @@
 """Fixed repeated traffic/weather reference collection. Dry by default; no ML scheduling."""
 import argparse
 from collections import Counter
+from contextlib import contextmanager
 from datetime import date, datetime, time, timedelta, timezone
 from decimal import Decimal, ROUND_DOWN
-import fcntl
+try:
+    import fcntl
+except ImportError:
+    fcntl = None
+    import msvcrt
 import hashlib
 import json
 import math
@@ -33,6 +38,37 @@ UNSAFE = {"STARTING", "ERROR_OR_UNCERTAIN", "SOURCE_REJECTED"}
 
 def now_utc():
     return datetime.now(timezone.utc)
+
+
+@contextmanager
+def exclusive_lock(lock_path, active_message):
+    """Cross-platform non-blocking exclusive advisory file lock."""
+    if fcntl is not None:
+        with lock_path.open("a") as lock:
+            try:
+                fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            except BlockingIOError:
+                raise ValueError(active_message) from None
+            yield
+    else:
+        with lock_path.open("a+b") as lock:
+            lock.seek(0, os.SEEK_END)
+            if lock.tell() == 0:
+                lock.write(b"0")
+                lock.flush()
+            lock.seek(0)
+            try:
+                msvcrt.locking(lock.fileno(), msvcrt.LK_NBLCK, 1)
+            except OSError:
+                raise ValueError(active_message) from None
+            try:
+                yield
+            finally:
+                lock.seek(0)
+                try:
+                    msvcrt.locking(lock.fileno(), msvcrt.LK_UNLCK, 1)
+                except OSError:
+                    pass
 
 
 def clean_json(value):
@@ -268,11 +304,7 @@ def run_due(directory, token=None, execute=False, max_jobs=5, clock=now_utc):
         raise ValueError("Paid execution is disabled: prepare a new campaign with an explicit total charge cap")
     if not token:
         raise ValueError("Set APIFY_TOKEN privately before --execute")
-    with (directory / ".campaign.lock").open("a") as lock:
-        try:
-            fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
-        except BlockingIOError:
-            raise ValueError("Another process is executing this campaign") from None
+    with exclusive_lock(directory / ".campaign.lock", "Another process is executing this campaign"):
         journal = load_journal(directory, plan)
         if any(row["status"] in UNSAFE for row in journal["attempts"]):
             raise ValueError("An uncertain/rejected job blocks further collection; inspect its saved run and use --recover locally")
@@ -347,11 +379,7 @@ def watch_due(directory, token, max_jobs=5, poll_seconds=60, maximum_watch_minut
 def recover_local(directory, job_id):
     directory = Path(directory)
     plan = load_campaign(directory)
-    with (directory / ".campaign.lock").open("a") as lock:
-        try:
-            fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
-        except BlockingIOError:
-            raise ValueError("Campaign is active") from None
+    with exclusive_lock(directory / ".campaign.lock", "Campaign is active"):
         journal = load_journal(directory, plan, audit=False)
         attempt = next((row for row in journal["attempts"] if row["job_id"] == job_id), None)
         if attempt is None or attempt["status"] not in UNSAFE:

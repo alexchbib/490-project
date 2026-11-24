@@ -13,6 +13,7 @@ from __future__ import annotations
 
 import argparse
 from collections import Counter
+from concurrent.futures import ThreadPoolExecutor
 import csv
 from datetime import datetime, timezone
 import json
@@ -532,10 +533,11 @@ def collect_snapshot(
     output_dir: Path = DEFAULT_OUTPUT_DIR,
     corridor_ids: list[str] | None = None,
     execute: bool = False,
-    max_requests_per_run: int = 35,
-    max_monthly_requests: int = 9000,
+    max_requests_per_run: int = 80,
+    max_monthly_requests: int = 30000,
     max_charge_usd: float = 0.05,
     apify_actor: str = DEFAULT_APIFY_ACTOR,
+    max_workers: int = 5,
 ) -> dict[str, Any]:
     """Plan or execute one multi-corridor Beirut traffic + Open-Meteo weather snapshot."""
     load_local_env()
@@ -606,17 +608,30 @@ def collect_snapshot(
         token = os.environ.get("MAPBOX_ACCESS_TOKEN", "").strip()
         if not token:
             raise RuntimeError("Set MAPBOX_ACCESS_TOKEN in .env or environment before --execute")
-        for corridor in corridors:
+        verified_context()
+
+        def _fetch_one(corridor: dict[str, Any]) -> tuple[list[dict[str, Any]], dict[str, Any] | None, int, str | None]:
             try:
                 rows, raw_entry, req_count = fetch_mapbox_corridor(
                     corridor, token, corridors_version, snapshot_id
                 )
-                all_obs_rows.extend(rows)
-                raw_payload["results"].append(raw_entry)
-                requests_made += req_count
+                return rows, raw_entry, req_count, None
             except Exception as err:
-                requests_made += 1
-                errors.append(redact_secrets(str(err), (token,)))
+                return [], None, 1, redact_secrets(str(err), (token,))
+
+        worker_count = max(1, min(int(max_workers), len(corridors))) if corridors else 1
+        if worker_count == 1:
+            outcomes = [_fetch_one(c) for c in corridors]
+        else:
+            with ThreadPoolExecutor(max_workers=worker_count) as pool:
+                outcomes = list(pool.map(_fetch_one, corridors))
+        for rows, raw_entry, req_count, err_msg in outcomes:
+            all_obs_rows.extend(rows)
+            if raw_entry is not None:
+                raw_payload["results"].append(raw_entry)
+            requests_made += req_count
+            if err_msg is not None:
+                errors.append(err_msg)
         raw_file = raw_dir / f"{snapshot_id}_mapbox.json"
         raw_file.write_text(json.dumps(raw_payload, separators=(",", ":")), encoding="utf-8")
 
@@ -675,8 +690,9 @@ def main() -> None:
     parser.add_argument("--config", type=Path, default=DEFAULT_CORRIDORS_CONFIG)
     parser.add_argument("--output", type=Path, default=DEFAULT_OUTPUT_DIR)
     parser.add_argument("--corridors", help="Comma-separated corridor IDs (defaults to all configured corridors)")
-    parser.add_argument("--max-requests-per-run", type=int, default=35)
-    parser.add_argument("--max-monthly-requests", type=int, default=9000)
+    parser.add_argument("--max-requests-per-run", type=int, default=80)
+    parser.add_argument("--max-monthly-requests", type=int, default=30000)
+    parser.add_argument("--max-workers", type=int, default=5)
     parser.add_argument("--max-charge-usd", type=float, default=0.05)
     parser.add_argument("--apify-actor", default=DEFAULT_APIFY_ACTOR)
     parser.add_argument("--dry-run", action="store_true", help="Print plan without making API requests")
@@ -696,6 +712,7 @@ def main() -> None:
             max_monthly_requests=args.max_monthly_requests,
             max_charge_usd=args.max_charge_usd,
             apify_actor=args.apify_actor,
+            max_workers=args.max_workers,
         )
     except (OSError, ValueError, RuntimeError) as err:
         parser.exit(1, f"Corridor collection error: {err}\n")

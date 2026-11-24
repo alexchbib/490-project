@@ -43,10 +43,15 @@ class CorridorPipelineTests(unittest.TestCase):
         _, _, east_bearing = compute_edge_midpoint_and_bearing(east_line)
         self.assertLessEqual(abs(east_bearing - 90), 1)
 
-    def test_generated_30_corridors_use_mid_segments_and_valid_bearings(self):
-        self.assertEqual(self.corridors_data["corridor_count"], 30)
-        self.assertGreaterEqual(self.corridors_data["total_legs"], 220)
+    def test_generated_corridors_use_mid_segments_and_valid_bearings(self):
+        self.assertGreaterEqual(self.corridors_data["corridor_count"], 55)
+        self.assertLessEqual(self.corridors_data["corridor_count"], 80)
+        self.assertGreaterEqual(self.corridors_data["total_legs"], 350)
         self.assertGreater(self.corridors_data["median_checkpoint_junction_clearance_m"], 25.0)
+        strata = {c.get("stratum") for c in self.corridors_data["corridors"]}
+        self.assertEqual(strata, {"backbone_v1", "arterial_greedy", "tertiary_greedy"})
+        backbone_count = sum(1 for c in self.corridors_data["corridors"] if c.get("stratum") == "backbone_v1")
+        self.assertEqual(backbone_count, 30)
         ids = set()
         for c in self.corridors_data["corridors"]:
             self.assertIn(c["checkpoint_count"], range(4, 11))
@@ -59,6 +64,7 @@ class CorridorPipelineTests(unittest.TestCase):
                 ids.add(leg["leg_id"])
                 self.assertGreater(leg["expected_distance_m"], 0)
                 self.assertGreater(leg["expected_free_flow_sec"], 0)
+                self.assertIn(leg.get("road_class"), ("arterial", "tertiary", "local"))
 
     def test_mapbox_url_bearings_45_and_normalization_with_live_probe_pct_and_detour(self):
         corridor = self.corridors_data["corridors"][0]
@@ -187,6 +193,71 @@ class CorridorPipelineTests(unittest.TestCase):
                     execute=True,
                     max_monthly_requests=9000,
                 )
+
+    def test_mapbox_concurrent_collection_preserves_order_and_aggregates_errors(self):
+        subset = [c["corridor_id"] for c in self.corridors_data["corridors"][:4]]
+
+        def _fake_fetch(corridor, token, corridors_version, snapshot_id):
+            cid = corridor["corridor_id"]
+            if cid == subset[2]:
+                raise RuntimeError("transient timeout")
+            row = {
+                "snapshot_id": snapshot_id,
+                "provider": "mapbox",
+                "corridors_version": corridors_version,
+                "corridor_id": cid,
+                "leg_id": corridor["legs"][0]["leg_id"],
+                "leg_index": 0,
+                "sector": corridor["sector"],
+                "direction": corridor["direction"],
+                "dominant_highway": corridor["legs"][0]["dominant_highway"],
+                "request_started_at": "2026-11-24T15:00:00+00:00",
+                "available_at": "2026-11-24T15:00:01+00:00",
+                "duration_sec": 100.0,
+                "typical_duration_sec": 95.0,
+                "expected_free_flow_sec": corridor["legs"][0]["expected_free_flow_sec"],
+                "distance_m": corridor["legs"][0]["expected_distance_m"],
+                "expected_distance_m": corridor["legs"][0]["expected_distance_m"],
+                "detour_pct": 0.0,
+                "detour_flag": False,
+                "live_speed_kph": 30.0,
+                "live_probe_pct": 0.8,
+                "cong_low": 2,
+                "cong_moderate": 1,
+                "cong_heavy": 0,
+                "cong_severe": 0,
+                "cong_unknown": 0,
+                "mean_congestion_numeric": 20.0,
+                "bearing_fallback": False,
+                "cost_units": 1,
+                "status": "SUCCEEDED",
+            }
+            return [row], {"corridor_id": cid}, 1
+
+        with tempfile.TemporaryDirectory() as tmp:
+            out_dir = Path(tmp) / "concurrent"
+            with (
+                patch.dict("os.environ", {"MAPBOX_ACCESS_TOKEN": "pk.eyJFAKE"}, clear=False),
+                patch(
+                    "traffic_sensing.corridor_collector.fetch_open_meteo_weather",
+                    return_value=({"snapshot_id": "s1", "weather_missing": 0, "rain_condition": 0}, {}),
+                ),
+                patch("traffic_sensing.corridor_collector.fetch_mapbox_corridor", side_effect=_fake_fetch),
+            ):
+                res = collect_snapshot(
+                    provider="mapbox",
+                    corridor_ids=subset,
+                    output_dir=out_dir,
+                    execute=True,
+                    max_workers=5,
+                )
+            self.assertTrue(res["executed"])
+            self.assertEqual(res["requests_made"], 4)
+            self.assertEqual(res["legs_saved"], 3)
+            self.assertEqual(len(res["errors"]), 1)
+            csv_lines = (out_dir / "observations.csv").read_text(encoding="utf-8").splitlines()
+            saved_cids = [line.split(",")[3] for line in csv_lines[1:]]
+            self.assertEqual(saved_cids, [subset[0], subset[1], subset[3]])
 
 
 if __name__ == "__main__":

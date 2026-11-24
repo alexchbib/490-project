@@ -1,9 +1,10 @@
-"""Build 30 mid-segment directed Greater Beirut corridor spines on the frozen road graph.
+"""Build Greater Beirut directed corridors: 30 backbone spines + Stratified Greedy coverage.
 
-Each of the 15 major Beirut corridors is modeled in BOTH directions (30 directed routes)
-with 8 to 10 checkpoints placed at midpoints of directed graph edges (>= 30m from
-intersections where available) along with forward compass bearings (0-359 deg) so routing
-APIs snap cleanly to the intended carriageway without cross-street loops.
+Retains all 15 bidirectional core corridors (`c01`–`c15`, 30 directed routes) unchanged and
+adds stratified greedy weighted maximum-coverage corridors across uncovered Beirut arteries
+(`motorway`/`trunk`/`primary`/`secondary`) and high-density urban `tertiary` connectors, while
+blacklisting residential alleys. Checkpoints sit at directed edge midpoints with exact compass
+bearings (0-359 deg) so routing APIs snap cleanly to the intended carriageway.
 
 Run:
     python -m traffic_sensing.beirut_corridors
@@ -267,6 +268,52 @@ MAJOR_HIGHWAY_TYPES = {
     "secondary_link",
 }
 
+STRATUM1_HIGHWAYS = frozenset(MAJOR_HIGHWAY_TYPES)
+STRATUM2_HIGHWAYS = frozenset({"tertiary", "tertiary_link"})
+BLACKLIST_HIGHWAYS = frozenset({"residential", "unclassified", "living_street", "service", "track", "road"})
+STRATUM1_WEIGHTS: dict[str, float] = {
+    "motorway": 1.6,
+    "trunk": 1.5,
+    "primary": 1.4,
+    "secondary": 1.3,
+    "motorway_link": 0.6,
+    "trunk_link": 0.6,
+    "primary_link": 0.6,
+    "secondary_link": 0.6,
+}
+STRATUM2_WEIGHTS: dict[str, float] = {
+    "tertiary": 1.0,
+    "tertiary_link": 0.8,
+}
+URBAN_TERTIARY_BOX = (33.835, 33.912, 35.470, 35.585)  # (min_lat, max_lat, min_lon, max_lon)
+# Greedy candidates pruned after live evening rush-hour probe-coverage audit (<15% probe on tertiary, <5% on arterial)
+PRUNED_GREEDY_CORRIDOR_IDS: frozenset[str] = frozenset(
+    {
+        "g20_art_northbound",
+        "g21_art_eastbound",
+        "g25_art_eastbound",
+        "g26_tert_westbound",
+        "g27_tert_westbound",
+        "g28_tert_eastbound",
+        "g29_tert_northbound",
+        "g31_tert_southbound",
+        "g35_tert_eastbound",
+        "g40_tert_southbound",
+        "g42_tert_westbound",
+        "g43_tert_westbound",
+    }
+)
+
+
+def classify_road_class(highway: str) -> str:
+    """Map an OSM highway string into coarse modeling tiers (`arterial`, `tertiary`, `local`)."""
+    hw = str(highway).lower()
+    if hw in STRATUM1_HIGHWAYS:
+        return "arterial"
+    if hw in STRATUM2_HIGHWAYS:
+        return "tertiary"
+    return "local"
+
 
 def compute_edge_midpoint_and_bearing(geometry) -> tuple[float, float, int]:
     """Return (lat, lon, bearing_deg) at the exact midpoint along a LineString."""
@@ -370,6 +417,7 @@ def _pick_mid_segment_checkpoints(
     spine_edge_ids: list[int],
     target_checkpoints: int,
     min_edge_length_m: float = 60.0,
+    avoid_highways: frozenset[str] | None = None,
 ) -> tuple[list[dict[str, Any]], list[dict[str, Any]]]:
     """Pick evenly spaced mid-segment checkpoints (>= 30m from junctions where possible) and build legs."""
     num_edges = len(spine_edge_ids)
@@ -409,7 +457,9 @@ def _pick_mid_segment_checkpoints(
             length_m = float(edge_objs[idx]["length_m"])
             # Strongly prefer edges >= 60m (or >= 45m) so midpoint sits safely away from intersections
             short_penalty = 0.0 if length_m >= min_edge_length_m else (min_edge_length_m - length_m) * 40.0
-            score = abs(mid_d - target_d) + short_penalty
+            hw = str(edge_objs[idx].get("highway", "")).lower()
+            avoid_penalty = 50_000.0 if (avoid_highways and hw in avoid_highways) else 0.0
+            score = abs(mid_d - target_d) + short_penalty + avoid_penalty
             if score < best_score:
                 best_score = score
                 best_idx = idx
@@ -457,6 +507,7 @@ def _pick_mid_segment_checkpoints(
             leg_ff_sec += factor * float(d.get("free_flow_time_sec", d["length_m"] / 8.33))
             hw_counts[str(d.get("highway", "unknown"))] += float(d["length_m"])
 
+        dom_hw = hw_counts.most_common(1)[0][0] if hw_counts else "unknown"
         cp_a = checkpoints[i]
         cp_b = checkpoints[i + 1]
         legs.append(
@@ -472,7 +523,8 @@ def _pick_mid_segment_checkpoints(
                 "end_bearing": cp_b["bearing_deg"],
                 "expected_distance_m": round(leg_dist, 1),
                 "expected_free_flow_sec": round(leg_ff_sec, 1),
-                "dominant_highway": hw_counts.most_common(1)[0][0] if hw_counts else "unknown",
+                "dominant_highway": dom_hw,
+                "road_class": classify_road_class(dom_hw),
                 "edge_ids": leg_slice,
             }
         )
@@ -480,18 +532,244 @@ def _pick_mid_segment_checkpoints(
     return checkpoints, legs
 
 
+def _infer_cardinal_direction(lat1: float, lon1: float, lat2: float, lon2: float) -> str:
+    """Infer primary cardinal flow direction between corridor endpoints."""
+    dlon = math.radians(lon2 - lon1)
+    r_lat1, r_lat2 = math.radians(lat1), math.radians(lat2)
+    y = math.sin(dlon) * math.cos(r_lat2)
+    x = math.cos(r_lat1) * math.sin(r_lat2) - math.sin(r_lat1) * math.cos(r_lat2) * math.cos(dlon)
+    deg = math.degrees(math.atan2(y, x)) % 360.0
+    if 45.0 <= deg < 135.0:
+        return "eastbound"
+    if 135.0 <= deg < 225.0:
+        return "southbound"
+    if 225.0 <= deg < 315.0:
+        return "westbound"
+    return "northbound"
+
+
+def _infer_sector(lat: float, lon: float) -> str:
+    """Map a centroid (lat, lon) to one of Greater Beirut's four geographic sectors."""
+    if lat >= 33.902 or (lat >= 33.893 and lon >= 35.560):
+        return "north_corridor"
+    if lat < 33.855:
+        return "south_airport"
+    if lon >= 35.528:
+        return "east_suburbs"
+    return "central_coast"
+
+
+def _make_stratified_route_graph(network, allowed_hw: frozenset[str], blacklist_penalty: float = 12.0) -> nx.DiGraph:
+    """Build a directed graph favoring allowed road classes and penalizing blacklisted local streets."""
+    rg = nx.DiGraph()
+    for u, v, _key, d in network.graph.edges(keys=True, data=True):
+        hw = str(d.get("highway", "")).lower()
+        base_cost = max(0.5, float(d.get("free_flow_time_sec", d["length_m"] / 8.33)))
+        if hw in BLACKLIST_HIGHWAYS:
+            cost = base_cost * blacklist_penalty
+        elif hw in allowed_hw:
+            cost = base_cost
+        else:
+            cost = base_cost * 2.5
+        if not rg.has_edge(u, v) or cost < rg[u][v]["cost"]:
+            rg.add_edge(u, v, cost=cost, edge_id=int(d["edge_id"]), length_m=float(d["length_m"]), highway=hw)
+    return rg
+
+
+def _pick_uncovered_anchors(
+    G,
+    covered_edges: set[int],
+    target_hw: frozenset[str],
+    min_spacing_m: float,
+    urban_box: tuple[float, float, float, float] | None = None,
+    max_anchors: int = 85,
+) -> list[int]:
+    """Select well-spaced graph nodes touching the most uncovered target-stratum road length."""
+    scores: list[tuple[float, int, float, float]] = []
+    for n in G.nodes:
+        nd = G.nodes[n]
+        lat, lon = float(nd["lat"]), float(nd["lon"])
+        if urban_box and not (urban_box[0] <= lat <= urban_box[1] and urban_box[2] <= lon <= urban_box[3]):
+            continue
+        inc = 0.0
+        for _, _, d in list(G.out_edges(n, data=True)) + list(G.in_edges(n, data=True)):
+            if int(d["edge_id"]) not in covered_edges and str(d.get("highway", "")).lower() in target_hw:
+                inc += float(d["length_m"])
+        if inc > 0.0:
+            scores.append((inc, int(n), lat, lon))
+    scores.sort(key=lambda item: (-item[0], item[1]))
+    chosen: list[int] = []
+    for _, nid, lat, lon in scores:
+        if all(haversine_m((lon, lat), (G.nodes[c]["lon"], G.nodes[c]["lat"])) >= min_spacing_m for c in chosen):
+            chosen.append(nid)
+            if len(chosen) >= max_anchors:
+                break
+    return chosen
+
+
+def _select_greedy_stratum_corridors(
+    network,
+    covered_edges: set[int],
+    target_hw: frozenset[str],
+    allowed_hw: frozenset[str],
+    weights: dict[str, float],
+    k_target: int,
+    min_len_m: float,
+    max_len_m: float,
+    min_new_m: float,
+    min_spacing_m: float,
+    stratum_name: str,
+    prefix_tag: str,
+    start_num: int,
+    urban_box: tuple[float, float, float, float] | None = None,
+) -> list[dict[str, Any]]:
+    """Run Stratified Greedy Weighted Maximum Coverage to select uncovered directed corridors."""
+    G = network.graph
+    rg = _make_stratified_route_graph(network, allowed_hw)
+    anchors = _pick_uncovered_anchors(G, covered_edges, target_hw, min_spacing_m=min_spacing_m, urban_box=urban_box)
+
+    cands: list[tuple[int, int, list[int], float]] = []
+    for src in anchors:
+        if src not in rg:
+            continue
+        s_lat, s_lon = float(G.nodes[src]["lat"]), float(G.nodes[src]["lon"])
+        _, paths = nx.single_source_dijkstra(rg, src, weight="cost")
+        for dst in anchors:
+            if dst == src or dst not in paths:
+                continue
+            d_lat, d_lon = float(G.nodes[dst]["lat"]), float(G.nodes[dst]["lon"])
+            crow = haversine_m((s_lon, s_lat), (d_lon, d_lat))
+            if not (min_len_m * 0.45 <= crow <= max_len_m * 0.95):
+                continue
+            nodes = paths[dst]
+            eids = [int(rg[u][v]["edge_id"]) for u, v in zip(nodes, nodes[1:])]
+            if len(eids) < 6 or len(set(eids)) != len(eids):
+                continue
+            tot_len = sum(float(G.edges[network.edge_index[e]]["length_m"]) for e in eids)
+            if not (min_len_m <= tot_len <= max_len_m):
+                continue
+            if tot_len / max(1.0, crow) > 2.25:
+                continue
+            bl_len = sum(
+                float(G.edges[network.edge_index[e]]["length_m"])
+                for e in eids
+                if str(G.edges[network.edge_index[e]].get("highway", "")).lower() in BLACKLIST_HIGHWAYS
+            )
+            if bl_len / tot_len > 0.08:
+                continue
+            cands.append((src, dst, eids, tot_len))
+
+    selected: list[dict[str, Any]] = []
+    for idx_offset in range(k_target):
+        best = None
+        best_gain = 0.0
+        for src, dst, eids, tot_len in cands:
+            new_m = 0.0
+            gain = 0.0
+            for e in eids:
+                if e not in covered_edges:
+                    d = G.edges[network.edge_index[e]]
+                    w = weights.get(str(d.get("highway", "")).lower(), 0.0)
+                    if w > 0.0:
+                        lm = float(d["length_m"])
+                        new_m += lm
+                        gain += w * lm
+            if new_m >= min_new_m and (new_m / tot_len) >= 0.42 and gain > best_gain:
+                best_gain = gain
+                best = (src, dst, eids, tot_len)
+        if best is None:
+            break
+        src, dst, eids, tot_len = best
+        covered_edges.update(eids)
+        s_lat, s_lon = float(G.nodes[src]["lat"]), float(G.nodes[src]["lon"])
+        d_lat, d_lon = float(G.nodes[dst]["lat"]), float(G.nodes[dst]["lon"])
+        direction = _infer_cardinal_direction(s_lat, s_lon, d_lat, d_lon)
+        mid_edge = G.edges[network.edge_index[eids[len(eids) // 2]]]
+        mid_pt = mid_edge["geometry"].interpolate(0.5, normalized=True)
+        sector = _infer_sector(float(mid_pt.y), float(mid_pt.x))
+        names = [
+            str(G.edges[network.edge_index[e]].get("name", "")).strip()
+            for e in eids
+            if str(G.edges[network.edge_index[e]].get("name", "")).strip() not in ("", "Unnamed Road", "nan")
+        ]
+        road_label = Counter(names).most_common(1)[0][0] if names else f"{sector} {prefix_tag}"
+        num = start_num + idx_offset
+        selected.append(
+            {
+                "corridor_id": f"g{num:02d}_{prefix_tag}_{direction}",
+                "spine_id": f"g{num:02d}_{prefix_tag}",
+                "name": f"Greedy {prefix_tag.upper()} #{num:02d}: {road_label} ({direction})",
+                "direction": direction,
+                "sector": sector,
+                "stratum": stratum_name,
+                "target_checkpoints": min(8, max(5, int(round(tot_len / 1100.0)) + 1)),
+                "edge_ids": eids,
+            }
+        )
+    return selected
+
+
 def build_beirut_corridors(
     graph_path: Path = DEFAULT_GRAPH,
     specs: list[dict[str, Any]] = BEIRUT_SPINE_SPECS,
+    include_greedy: bool = True,
+    arterial_target: int = 25,
+    tertiary_target: int = 18,
+    excluded_ids: frozenset[str] = PRUNED_GREEDY_CORRIDOR_IDS,
 ) -> dict[str, Any]:
-    """Generate mid-segment directed Greater Beirut corridors for all configured spines."""
+    """Generate Greater Beirut directed corridors (`backbone_v1` + Stratified Greedy Coverage)."""
     network = load_road_graph(graph_path)
     route_graph = routing_projection(network, "free_flow_time_sec")
 
     corridors: list[dict[str, Any]] = []
-    all_edge_ids_covered: set[int] = set()
+    selection_edges_covered: set[int] = set()
+    kept_edges_covered: set[int] = set()
     total_legs = 0
     junction_clearances: list[float] = []
+
+    def _emit_corridor(
+        *,
+        corridor_id: str,
+        spine_id: str,
+        name: str,
+        direction: str,
+        sector: str,
+        stratum: str,
+        spine_edges: list[int],
+        target_checkpoints: int,
+        avoid_hw: frozenset[str] | None,
+    ) -> None:
+        nonlocal total_legs
+        checkpoints, legs = _pick_mid_segment_checkpoints(
+            network, spine_edges, target_checkpoints=target_checkpoints, avoid_highways=avoid_hw
+        )
+        for leg_i, leg in enumerate(legs):
+            leg["leg_id"] = f"{corridor_id}__L{leg_i:02d}"
+            leg["corridor_id"] = corridor_id
+            leg["sector"] = sector
+            leg["stratum"] = stratum
+            total_legs += 1
+        for cp in checkpoints:
+            junction_clearances.append(float(cp["min_junction_clearance_m"]))
+        kept_edges_covered.update(spine_edges)
+        total_dist_m = sum(leg["expected_distance_m"] for leg in legs)
+        total_ff_sec = sum(leg["expected_free_flow_sec"] for leg in legs)
+        corridors.append(
+            {
+                "corridor_id": corridor_id,
+                "spine_id": spine_id,
+                "name": name,
+                "direction": direction,
+                "sector": sector,
+                "stratum": stratum,
+                "checkpoint_count": len(checkpoints),
+                "leg_count": len(legs),
+                "expected_distance_m": round(total_dist_m, 1),
+                "expected_free_flow_sec": round(total_ff_sec, 1),
+                "checkpoints": checkpoints,
+                "legs": legs,
+            }
+        )
 
     for spec in specs:
         for direction_label, guides in (
@@ -500,47 +778,79 @@ def build_beirut_corridors(
         ):
             corridor_id = f"{spec['spine_id']}_{direction_label}"
             spine_edges = _route_through_guides(route_graph, network.graph, guides)
-            checkpoints, legs = _pick_mid_segment_checkpoints(
-                network, spine_edges, target_checkpoints=int(spec["target_checkpoints"])
+            selection_edges_covered.update(spine_edges)
+            _emit_corridor(
+                corridor_id=corridor_id,
+                spine_id=spec["spine_id"],
+                name=f"{spec['name']} ({direction_label})",
+                direction=direction_label,
+                sector=spec["sector"],
+                stratum="backbone_v1",
+                spine_edges=spine_edges,
+                target_checkpoints=int(spec["target_checkpoints"]),
+                avoid_hw=None,
             )
-            for leg_i, leg in enumerate(legs):
-                leg["leg_id"] = f"{corridor_id}__L{leg_i:02d}"
-                leg["corridor_id"] = corridor_id
-                leg["sector"] = spec["sector"]
-                total_legs += 1
-            for cp in checkpoints:
-                junction_clearances.append(float(cp["min_junction_clearance_m"]))
-            all_edge_ids_covered.update(spine_edges)
 
-            total_dist_m = sum(leg["expected_distance_m"] for leg in legs)
-            total_ff_sec = sum(leg["expected_free_flow_sec"] for leg in legs)
-            corridors.append(
-                {
-                    "corridor_id": corridor_id,
-                    "spine_id": spec["spine_id"],
-                    "name": f"{spec['name']} ({direction_label})",
-                    "direction": direction_label,
-                    "sector": spec["sector"],
-                    "checkpoint_count": len(checkpoints),
-                    "leg_count": len(legs),
-                    "expected_distance_m": round(total_dist_m, 1),
-                    "expected_free_flow_sec": round(total_ff_sec, 1),
-                    "checkpoints": checkpoints,
-                    "legs": legs,
-                }
+    if include_greedy:
+        stratum1 = _select_greedy_stratum_corridors(
+            network,
+            selection_edges_covered,
+            target_hw=STRATUM1_HIGHWAYS,
+            allowed_hw=STRATUM1_HIGHWAYS,
+            weights=STRATUM1_WEIGHTS,
+            k_target=arterial_target,
+            min_len_m=3200.0,
+            max_len_m=10500.0,
+            min_new_m=1800.0,
+            min_spacing_m=550.0,
+            stratum_name="arterial_greedy",
+            prefix_tag="art",
+            start_num=1,
+        )
+        stratum2 = _select_greedy_stratum_corridors(
+            network,
+            selection_edges_covered,
+            target_hw=STRATUM2_HIGHWAYS,
+            allowed_hw=STRATUM1_HIGHWAYS | STRATUM2_HIGHWAYS,
+            weights=STRATUM2_WEIGHTS,
+            k_target=tertiary_target,
+            min_len_m=2600.0,
+            max_len_m=8000.0,
+            min_new_m=1500.0,
+            min_spacing_m=480.0,
+            stratum_name="tertiary_greedy",
+            prefix_tag="tert",
+            start_num=len(stratum1) + 1,
+            urban_box=URBAN_TERTIARY_BOX,
+        )
+        for item in stratum1 + stratum2:
+            if item["corridor_id"] in excluded_ids:
+                continue
+            _emit_corridor(
+                corridor_id=item["corridor_id"],
+                spine_id=item["spine_id"],
+                name=item["name"],
+                direction=item["direction"],
+                sector=item["sector"],
+                stratum=item["stratum"],
+                spine_edges=item["edge_ids"],
+                target_checkpoints=min(int(item["target_checkpoints"]), len(item["edge_ids"])),
+                avoid_hw=BLACKLIST_HIGHWAYS,
             )
 
     covered_length_km = sum(
         float(network.graph.edges[network.edge_index[eid]]["length_m"])
-        for eid in all_edge_ids_covered
+        for eid in kept_edges_covered
     ) / 1000.0
+    stratum_counts = Counter(c["stratum"] for c in corridors)
 
     payload: dict[str, Any] = {
         "schema_version": 1,
         "graph_version": network.graph_version,
         "corridor_count": len(corridors),
         "total_legs": total_legs,
-        "unique_directed_edges_covered": len(all_edge_ids_covered),
+        "stratum_counts": dict(stratum_counts),
+        "unique_directed_edges_covered": len(kept_edges_covered),
         "unique_directed_length_km": round(covered_length_km, 2),
         "median_checkpoint_junction_clearance_m": round(
             sorted(junction_clearances)[len(junction_clearances) // 2], 1

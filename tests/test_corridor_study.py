@@ -6,16 +6,24 @@ import unittest
 
 import numpy as np
 import pandas as pd
+from shapely.geometry import LineString
+from sklearn.dummy import DummyClassifier
+
+from traffic_sensing.corridor_audit import _compare_leg
 
 from traffic_sensing.beirut_corridors import DEFAULT_CORRIDORS_PATH
 from traffic_sensing.corridor_map_export import export_corridor_map
 from traffic_sensing.corridor_study import (
+    _budgets_meeting_limits,
+    _daily_quotas,
     apply_training_free_flow_baseline,
     build_supervised_examples,
     build_weather_lookup,
     causal_weather_at,
+    fit_historical_change_weights,
     is_material_change,
     load_corridor_dataset,
+    replay_corridor_policies,
     run_corridor_study,
 )
 from traffic_sensing.corridor_collector import OBS_CSV_FIELDS, WEATHER_CSV_FIELDS
@@ -157,6 +165,127 @@ class CorridorStudyTests(unittest.TestCase):
     def setUpClass(cls):
         cls.config = json.loads(DEFAULT_CORRIDORS_PATH.read_text(encoding="utf-8"))
 
+    def test_route_audit_distinguishes_reverse_and_equal_length_alternative(self):
+        expected = LineString([(0, 0), (100, 100), (200, 0)])
+        aligned = LineString([(0, 0), (101, 98), (200, 0)])
+        reverse = LineString(list(expected.coords)[::-1])
+        different = LineString([(0, 0), (100, -100), (200, 0)])
+        self.assertEqual(_compare_leg(expected, aligned)["route_status"], "usable")
+        self.assertEqual(_compare_leg(expected, reverse)["route_status"], "diverted")
+        self.assertEqual(different.length, expected.length)
+        self.assertEqual(_compare_leg(expected, different)["route_status"], "diverted")
+
+    def test_replay_keeps_old_reading_until_response_arrives(self):
+        start = pd.Timestamp("2026-11-25T07:59:00+02:00").tz_convert("UTC")
+        records = []
+        for index, (minute, duration, lag) in enumerate(((0, 100, 0), (1, 160, 2), (2, 160, 2), (4, 160, 0))):
+            at = start + pd.Timedelta(minutes=minute)
+            records.append({
+                "snapshot_id": str(index), "corridor_id": "c", "leg_id": "l",
+                "req_ts": at, "avail_ts": at + pd.Timedelta(minutes=lag), "detour_flag": False,
+                "duration_sec": duration, "delay_ratio": duration / 100, "tier": 0 if duration == 100 else 2,
+                "live_speed_kph": 30.0, "local_date": at.date(),
+            })
+        config = {"corridors": [{"corridor_id": "c", "legs": [
+            {"leg_id": "l", "edge_ids": [1], "expected_distance_m": 100},
+        ]}]}
+        est = DummyClassifier().fit(pd.DataFrame({"age_minutes": [0]}), [0])
+        rows, _ = replay_corridor_policies(
+            config, pd.DataFrame(records), [], {"estimator": est, "features": ["age_minutes"]},
+            start, budget_fractions=(1.0,), random_seeds=(42,),
+        )
+        fixed = next(row for row in rows if row["policy"] == "optimized_fixed")
+        self.assertEqual(fixed["actual_api_calls"], 4)
+        self.assertEqual(fixed["time_weighted_outdated_rate"], 0.4)
+        self.assertEqual(fixed["eta_mae_sec"], 24.0)
+        self.assertEqual(fixed["mean_detection_delay_min"], 2.0)
+
+    def test_peak_hour_redistributes_a_shared_budget_on_each_local_day(self):
+        times = [pd.Timestamp(f"2026-11-{day}T{hour:02d}:00:00+02:00")
+                 for day in (25, 26) for hour in (6, 8, 14, 17)]
+        for fraction in (0.5, 0.9, 1.0):
+            fixed, fixed_daily = _daily_quotas(times, 10, fraction, peak_weighted=False)
+            peak, peak_daily = _daily_quotas(times, 10, fraction, peak_weighted=True)
+            self.assertEqual(peak_daily, fixed_daily)
+            for start in (0, 4):
+                self.assertEqual(sum(peak[start:start + 4]), sum(fixed[start:start + 4]))
+                self.assertTrue(all(0 <= n <= 10 for n in peak[start:start + 4]))
+                peak_calls = peak[start + 1] + peak[start + 3]
+                fixed_peak_calls = fixed[start + 1] + fixed[start + 3]
+                if fraction < 1:
+                    self.assertGreater(peak_calls, fixed_peak_calls)
+                else:
+                    self.assertEqual(peak_calls, fixed_peak_calls)
+
+    def test_historical_policy_uses_only_available_training_history(self):
+        records = []
+        for day in (23, 24):
+            for cid in ("stable", "volatile"):
+                at = pd.Timestamp(f"2026-11-{day}T08:10:00+02:00")
+                for index, minute in enumerate((0, 30, 60)):
+                    when = at + pd.Timedelta(minutes=minute)
+                    duration = 180 if cid == "volatile" and index == 1 else 100
+                    records.append({
+                        "corridor_id": cid, "leg_id": cid, "req_ts": when, "avail_ts": when,
+                        "detour_flag": False, "local_date": when.date(), "duration_sec": duration,
+                        "delay_ratio": duration / 100, "tier": int(duration > 100),
+                    })
+        cutoff = pd.Timestamp("2026-11-25T00:00:00+02:00")
+        weights, diagnostics = fit_historical_change_weights(pd.DataFrame(records), cutoff)
+        self.assertGreater(weights[("volatile", 2)], 1)
+        self.assertLess(weights[("stable", 2)], 1)
+        self.assertEqual(diagnostics["training_pairs"], 8)
+
+        last = records[-1]
+        extra = [
+            {**last, "req_ts": last["req_ts"] + pd.Timedelta(minutes=30),
+             "avail_ts": cutoff + pd.Timedelta(minutes=5), "duration_sec": 500},
+            {**last, "req_ts": cutoff, "avail_ts": cutoff, "local_date": cutoff.date()},
+        ]
+        self.assertEqual(fit_historical_change_weights(pd.DataFrame(records + extra), cutoff),
+                         (weights, diagnostics))
+
+        decision = cutoff + pd.Timedelta(hours=9)
+        test_rows = [{**rec, "req_ts": decision, "avail_ts": decision, "local_date": decision.date(),
+                      "snapshot_id": "test"} for rec in (records[0], records[3])]
+        config = {"corridors": [
+            {"corridor_id": rec["corridor_id"], "legs": [
+                {"leg_id": rec["leg_id"], "edge_ids": [i], "expected_distance_m": length}
+            ]}
+            for i, (rec, length) in enumerate(zip(test_rows, (100, 90)))
+        ]}
+        rows, _ = replay_corridor_policies(
+            config, pd.DataFrame(test_rows), [], {"estimator": None, "features": []},
+            decision, budget_fractions=(0.5,), random_seeds=(42,),
+            historical_change_weights=weights,
+        )
+        by_policy = {r["policy"]: r for r in rows}
+        oldest, historical = by_policy["optimized_oldest_first"], by_policy["historical_change"]
+        self.assertEqual(oldest["actual_api_calls"], historical["actual_api_calls"])
+        # Oldest-first measures the longer stable leg; the weighted policy selects the volatile one.
+        self.assertAlmostEqual(oldest["time_weighted_unknown_rate"], 90 / 190, places=4)
+        self.assertAlmostEqual(historical["time_weighted_unknown_rate"], 100 / 190, places=4)
+
+    def test_lowest_tested_budget_requires_both_quality_limits_and_known_eta(self):
+        def row(policy, calls, outdated, mae):
+            return {
+                "policy": policy, "actual_api_calls": calls, "time_weighted_outdated_rate": outdated,
+                "eta_mae_sec": mae, "budget_fraction": calls / 100,
+            }
+
+        costs = _budgets_meeting_limits([
+            row("fixed", 40, 0.25, 30),
+            row("fixed", 10, 0.05, None),
+            row("fixed", 20, 0.40, 8),
+            row("history", 20, 0.10, 65),
+            row("history", 30, 0.15, 30),
+            row("history", 60, 0.10, 20),
+            row("ml", 40, 0.20, 35),
+        ], max_outdated_rate=0.2, max_eta_mae_sec=35)
+        self.assertIsNone(costs["lowest_tested_by_policy"]["fixed"])
+        self.assertEqual(costs["lowest_tested_by_policy"]["history"]["actual_api_calls"], 30)
+        self.assertEqual(costs["lowest_tested_overall"]["policy"], "history")
+
     def test_hybrid_hysteresis_and_leakage_free_baseline(self):
         # Tiny jitter crossing 1.20 boundary (1.19 -> 1.21) must NOT trigger refresh_needed
         self.assertEqual(is_material_change(100.0, 1.19, 0, 102.0, 1.21, 1), 0)
@@ -207,11 +336,15 @@ class CorridorStudyTests(unittest.TestCase):
                 budget_fractions=(0.15, 0.35, 1.00),
                 compute_learning_curve=True,
                 plot=True,
+                max_outdated_rate=1.0,
+                max_eta_mae_sec=1000.0,
             )
 
             self.assertTrue(report["training"]["data_sufficient_for_ml"])
             self.assertGreaterEqual(len(report["models"]), 10)
             self.assertEqual(len(report["learning_curve"]), 2)
+            self.assertGreater(report["historical_change_policy"]["supported_corridor_bands"], 0)
+            self.assertIsNotNone(report["quality_limits"]["lowest_tested_by_policy"]["historical_change"])
 
             # Verify outputs written
             for fname in (

@@ -281,9 +281,11 @@ class CorridorStudyTests(unittest.TestCase):
             row("history", 30, 0.15, 30),
             row("history", 60, 0.10, 20),
             row("ml", 40, 0.20, 35),
+            row("hindsight_oracle", 5, 0.01, 2),
         ], max_outdated_rate=0.2, max_eta_mae_sec=35)
         self.assertIsNone(costs["lowest_tested_by_policy"]["fixed"])
         self.assertEqual(costs["lowest_tested_by_policy"]["history"]["actual_api_calls"], 30)
+        self.assertEqual(costs["lowest_tested_by_policy"]["hindsight_oracle"]["actual_api_calls"], 5)
         self.assertEqual(costs["lowest_tested_overall"]["policy"], "history")
 
     def test_hybrid_hysteresis_and_leakage_free_baseline(self):
@@ -366,8 +368,13 @@ class CorridorStudyTests(unittest.TestCase):
             for row in pol_rows:
                 self.assertLessEqual(row["actual_api_calls"], row["allowed_calls"])
             ml_35 = next(r for r in pol_rows if r["budget_fraction"] == 0.35 and r["policy"] == "optimized_ml")
+            peak_35 = next(r for r in pol_rows if r["budget_fraction"] == 0.35 and r["policy"] == "peak_hour")
             rand_35 = next(r for r in pol_rows if r["budget_fraction"] == 0.35 and r["policy"] == "random_fixed")
+            oracle_35 = next(r for r in pol_rows if r["budget_fraction"] == 0.35 and r["policy"] == "hindsight_oracle")
+            self.assertEqual(ml_35["actual_api_calls"], peak_35["actual_api_calls"])
             self.assertLess(ml_35["time_weighted_outdated_rate"], rand_35["time_weighted_outdated_rate"])
+            self.assertLessEqual(oracle_35["time_weighted_outdated_rate"], rand_35["time_weighted_outdated_rate"])
+            self.assertLessEqual(oracle_35["time_weighted_outdated_rate"], ml_35["time_weighted_outdated_rate"])
 
             # Verify map export works on the dataset
             map_dir = tmp_path / "map"

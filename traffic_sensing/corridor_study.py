@@ -1116,6 +1116,24 @@ def replay_corridor_policies(
                             corridor_scores.append((gain, cid))
                         corridor_scores.sort(key=lambda item: (-item[0], item[1]))
                         chosen_cids.extend(cid for _, cid in corridor_scores[:slots_left])
+                elif policy_name == "hindsight_oracle":
+                    oracle_scores = []
+                    for cid in corridor_ids:
+                        gain = 0.0
+                        tie_err = 0.0
+                        for lid in corridor_legs[cid]:
+                            ref = snap_ref[k].get(lid)
+                            if ref is None or ref["detour_flag"]:
+                                continue
+                            c_obs = latest_cached.get(lid)
+                            if c_obs is None:
+                                gain += leg_length_m[lid]
+                            else:
+                                gain += leg_length_m[lid] * _difference(c_obs, ref)
+                                tie_err += leg_length_m[lid] * abs(float(c_obs["duration_sec"]) - float(ref["duration_sec"]))
+                        oracle_scores.append((gain, tie_err, cid))
+                    oracle_scores.sort(key=lambda item: (-item[0], -item[1], item[2]))
+                    chosen_cids = [cid for _, _, cid in oracle_scores[:quota]]
 
             # Spend at selection. Only eligible returned readings can enter the cache.
             spent += len(chosen_cids)
@@ -1165,7 +1183,7 @@ def replay_corridor_policies(
         detected_60 = sum(delay <= 60.0 for delay in delays)
 
         proj_30d_calls = spent * (30.0 / test_span_days)
-        mapbox_usd = max(0.0, (proj_30d_calls - 10000.0) / 1000.0 * 2.0)
+        mapbox_usd = max(0.0, (proj_30d_calls - 100000.0) / 1000.0 * 2.0)
         google_pro_usd = max(0.0, (proj_30d_calls - 5000.0) / 1000.0 * 10.0)
 
         return {
@@ -1211,7 +1229,7 @@ def replay_corridor_policies(
             avg_rand[key] = round(float(np.mean(vals)), 4) if vals else None
         rows.append(avg_rand)
 
-        for pol in ("optimized_fixed", "peak_hour", "optimized_oldest_first", "historical_change", "optimized_ml"):
+        for pol in ("optimized_fixed", "peak_hour", "optimized_oldest_first", "historical_change", "optimized_ml", "hindsight_oracle"):
             rows.append(_run_one_policy(pol, frac))
 
     meta = {
@@ -1250,7 +1268,7 @@ def _budgets_meeting_limits(policy_rows, max_outdated_rate: float, max_eta_mae_s
             policy = row["policy"]
             if by_policy[policy] is None or ranking(row) < ranking(by_policy[policy]):
                 by_policy[policy] = row
-    passing = [row for row in by_policy.values() if row is not None]
+    passing = [row for pol, row in by_policy.items() if row is not None and pol != "hindsight_oracle"]
     return {
         "max_outdated_rate": max_outdated_rate,
         "max_eta_mae_sec": max_eta_mae_sec,
@@ -1275,6 +1293,7 @@ def _render_study_plots(
         "optimized_oldest_first": ("^-", "#059669", "Optimized + Oldest-First"),
         "historical_change": ("P-", "#b45309", "Historical Change"),
         "optimized_ml": ("D-", "#dc2626", "Optimized + ML Refresh"),
+        "hindsight_oracle": ("*:", "#0f172a", "Hindsight Oracle (Ceiling)"),
     }
     for pol, (fmt, color, label) in styles.items():
         sub = policy_df[policy_df["policy"] == pol].sort_values("budget_fraction")

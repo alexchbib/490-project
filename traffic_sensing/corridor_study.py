@@ -13,13 +13,13 @@ from __future__ import annotations
 
 import argparse
 from collections import defaultdict
-import csv
+import heapq
 import io
+from itertools import count
 import json
 import math
 import os
 from pathlib import Path
-import subprocess
 from typing import Any
 from zoneinfo import ZoneInfo
 
@@ -37,6 +37,8 @@ from sklearn.linear_model import LogisticRegression
 from sklearn.metrics import average_precision_score, brier_score_loss, log_loss
 from sklearn.pipeline import make_pipeline
 from sklearn.preprocessing import StandardScaler
+
+from .corridor_audit import AUDIT_KEYS, _read_text_from_git_or_dir
 
 DEFAULT_CORRIDORS_CONFIG = Path(__file__).resolve().parent.parent / "config" / "beirut_corridors.json"
 DEFAULT_OUTPUT_DIR = Path(__file__).resolve().parent.parent / "outputs" / "corridor_study"
@@ -121,36 +123,12 @@ def is_material_change(
     return 0
 
 
-def _read_text_from_git_or_dir(
-    filename: str,
-    data_dir: Path | None,
-    git_ref: str | None,
-    git_subdir: str = "data/beirut_corridors_live",
-) -> str | None:
-    if git_ref:
-        spec = f"{git_ref}:{git_subdir}/{filename}"
-        proc = subprocess.run(
-            ["git", "show", spec],
-            capture_output=True,
-            text=True,
-            encoding="utf-8",
-        )
-        if proc.returncode != 0:
-            return None
-        return proc.stdout
-    if data_dir is None:
-        raise ValueError("Provide either --data-dir or --git-ref")
-    path = Path(data_dir) / filename
-    if not path.exists():
-        return None
-    return path.read_text(encoding="utf-8")
-
-
 def load_corridor_dataset(
     config_path: Path = DEFAULT_CORRIDORS_CONFIG,
     data_dir: Path | None = None,
     git_ref: str | None = None,
     git_subdir: str = "data/beirut_corridors_live",
+    route_audit: Path | None = None,
 ) -> tuple[dict[str, Any], pd.DataFrame, pd.DataFrame]:
     """Load corridors config, observations.csv, and weather.csv cleanly."""
     config = json.loads(Path(config_path).read_text(encoding="utf-8"))
@@ -162,7 +140,25 @@ def load_corridor_dataset(
     if obs_df.empty:
         raise ValueError("observations.csv contains zero rows")
 
-    obs_df = obs_df[obs_df["status"].astype(str) == "SUCCEEDED"].copy()
+    version = config["corridors_version"]
+    leg_keys = {(c["corridor_id"], leg["leg_id"]) for c in config["corridors"] for leg in c["legs"]}
+    obs_df = obs_df.loc[(obs_df["status"] == "SUCCEEDED") & (obs_df["corridors_version"] == version)].copy()
+    if obs_df.empty:
+        raise ValueError(f"No successful observations for corridor configuration {version}")
+    if set(zip(obs_df["corridor_id"], obs_df["leg_id"])) - leg_keys:
+        raise ValueError(f"Observations contain unknown legs for {version}")
+    if obs_df["provider"].nunique() != 1:
+        raise ValueError("Study one traffic provider at a time")
+    obs_df["detour_flag"] = obs_df["detour_flag"].astype(str).str.lower().eq("true")
+    if route_audit is not None:
+        audit = pd.read_csv(route_audit)
+        if set(audit["graph_version"]) != {config["graph_version"]}:
+            raise ValueError("Route audit graph version differs from the study graph")
+        keys = AUDIT_KEYS + ["request_started_at", "available_at"]
+        obs_df = obs_df.merge(audit[keys + ["route_status"]], on=keys, how="left", validate="many_to_one")
+        if not obs_df["route_status"].isin(("usable", "diverted", "uncertain")).all():
+            raise ValueError("Route audit must cover every selected observation. Regenerate it from the same data.")
+        obs_df["detour_flag"] |= obs_df["route_status"].ne("usable")
     obs_df["duration_sec"] = pd.to_numeric(obs_df["duration_sec"], errors="coerce")
     obs_df["distance_m"] = pd.to_numeric(obs_df["distance_m"], errors="coerce")
     obs_df["expected_distance_m"] = pd.to_numeric(obs_df["expected_distance_m"], errors="coerce")
@@ -171,8 +167,10 @@ def load_corridor_dataset(
     obs_df = obs_df.dropna(subset=["duration_sec", "distance_m"])
     obs_df = obs_df[obs_df["duration_sec"] > 0].copy()
 
-    obs_df["req_ts"] = pd.to_datetime(obs_df["request_started_at"], utc=True)
-    obs_df["avail_ts"] = pd.to_datetime(obs_df["available_at"], utc=True)
+    obs_df["req_ts"] = pd.to_datetime(obs_df["request_started_at"], utc=True, format="mixed")
+    obs_df["avail_ts"] = pd.to_datetime(obs_df["available_at"], utc=True, format="mixed")
+    if (obs_df["avail_ts"].isna() | obs_df["req_ts"].isna() | (obs_df["avail_ts"] < obs_df["req_ts"])).any():
+        raise ValueError("Each observation needs a response time at or after its request time")
     obs_df["beirut_dt"] = obs_df["req_ts"].dt.tz_convert(LOCAL_TZ)
     obs_df["local_date"] = obs_df["beirut_dt"].dt.date
     obs_df = (
@@ -185,7 +183,7 @@ def load_corridor_dataset(
     if weather_text and weather_text.strip():
         weather_df = pd.read_csv(io.StringIO(weather_text))
         if not weather_df.empty:
-            weather_df["cap_ts"] = pd.to_datetime(weather_df["captured_at"], utc=True)
+            weather_df["cap_ts"] = pd.to_datetime(weather_df["captured_at"], utc=True, format="mixed")
             weather_df["rain_condition"] = pd.to_numeric(
                 weather_df["rain_condition"], errors="coerce"
             ).fillna(0.0)
@@ -315,8 +313,9 @@ def apply_training_free_flow_baseline(
 ) -> tuple[pd.DataFrame, dict[str, dict[str, float]]]:
     """Compute fixed per-leg baseline_ff_sec & baseline_distance_m from TRAINING data ONLY."""
     df = obs_df.copy()
-    train_only = df[df["req_ts"] < train_before]
-    if train_only.empty:
+    train_mask = (df["req_ts"] < train_before) & (df["avail_ts"] < train_before)
+    train_only = df[train_mask & ~df["detour_flag"]]
+    if not train_mask.any():
         raise ValueError("No observations fall before train_before to establish baselines")
 
     baselines: dict[str, dict[str, float]] = {}
@@ -345,7 +344,7 @@ def apply_training_free_flow_baseline(
     df["baseline_distance_m"] = df["leg_id"].map(lambda lid: baselines[str(lid)]["baseline_distance_m"])
     df["delay_ratio"] = df["duration_sec"] / df["baseline_ff_sec"]
     df["detour_pct"] = (df["distance_m"] - df["baseline_distance_m"]) / df["baseline_distance_m"]
-    df["detour_flag"] = df["detour_pct"].abs() > 0.15
+    df["detour_flag"] |= df["detour_pct"].abs() > 0.15
     df["tier"] = df["delay_ratio"].map(classify_tier).astype(int)
     return df, baselines
 
@@ -774,6 +773,95 @@ def train_and_select_models(
     return chosen_artifact, records, summary
 
 
+def _difference(a: dict[str, Any], b: dict[str, Any]) -> int:
+    return is_material_change(
+        a["duration_sec"], a["delay_ratio"], a["tier"],
+        b["duration_sec"], b["delay_ratio"], b["tier"],
+    )
+
+
+def _history_band(at: pd.Timestamp) -> int:
+    return at.tz_convert(LOCAL_TZ).hour // 4
+
+
+def fit_historical_change_weights(obs_df: pd.DataFrame, train_before: pd.Timestamp):
+    """Fit relative change rates by corridor and Beirut time band on training data only."""
+    training = obs_df.loc[
+        (obs_df["req_ts"] < train_before) & (obs_df["avail_ts"] < train_before) & ~obs_df["detour_flag"]
+    ].sort_values("req_ts")
+    counts = defaultdict(int)
+    exposure_hours = defaultdict(float)
+    changes = defaultdict(int)
+    support_days = defaultdict(set)
+    for _, group in training.groupby(["corridor_id", "leg_id"]):
+        records = group.to_dict("records")
+        for old, new in zip(records, records[1:]):
+            gap_hours = (new["req_ts"] - old["req_ts"]).total_seconds() / 3600
+            if old["local_date"] != new["local_date"] or not 1 / 6 <= gap_hours <= 1.5:
+                continue
+            key = (new["corridor_id"], _history_band(new["req_ts"]))
+            counts[key] += 1
+            exposure_hours[key] += gap_hours
+            changes[key] += _difference(old, new)
+            support_days[key].add(new["local_date"])
+
+    total_exposure = sum(exposure_hours.values())
+    mean_rate = sum(changes.values()) / total_exposure if total_exposure else 0.0
+    # Shrink noisy rates toward the training-wide rate. Sparse bands have weight 1
+    # at replay time, the same priority they receive under oldest-first.
+    prior_hours = 3.0
+    weights = {
+        key: (changes[key] + prior_hours * mean_rate) / (exposure + prior_hours) / mean_rate
+        for key, exposure in exposure_hours.items()
+        if mean_rate > 0 and counts[key] >= 4 and len(support_days[key]) >= 2
+    }
+    return weights, {
+        "fit_before": train_before.isoformat(),
+        "training_pairs": sum(counts.values()),
+        "training_changes": sum(changes.values()),
+        "supported_corridor_bands": len(weights),
+        "corridors_with_supported_history": len({cid for cid, _ in weights}),
+        "local_band_hours": 4,
+        "fallback": "optimized_oldest_first",
+    }
+
+
+def _peak_hour(at: pd.Timestamp) -> bool:
+    local = at.tz_convert(LOCAL_TZ)
+    minute = 60 * local.hour + local.minute
+    return 7 * 60 <= minute < 10 * 60 or 16 * 60 <= minute < 19 * 60 + 30
+
+
+def _daily_quotas(snap_times, corridor_count, fraction, peak_weighted):
+    """Give every policy the same integer budget per Beirut day, capped at one call per route per slot."""
+    if not 0 <= fraction <= 1:
+        raise ValueError("Budget fractions must be between 0 and 1")
+    days = defaultdict(list)
+    for index, at in enumerate(snap_times):
+        days[at.tz_convert(LOCAL_TZ).date()].append(index)
+    quotas = [0] * len(snap_times)
+    daily_budgets = {}
+    for day, indices in days.items():
+        budget = round(len(indices) * corridor_count * fraction)
+        daily_budgets[day.isoformat()] = budget
+        peak = [peak_weighted and _peak_hour(snap_times[i]) for i in indices]
+        n_peak = sum(peak)
+        n_off_peak = len(indices) - n_peak
+        if n_peak and n_off_peak:
+            peak_allowance = min(corridor_count, 3 * budget / (3 * n_peak + n_off_peak))
+            off_peak_allowance = (budget - n_peak * peak_allowance) / n_off_peak
+        else:
+            peak_allowance = off_peak_allowance = budget / len(indices)
+        cumulative = 0.0
+        assigned = 0
+        for i, during_peak in zip(indices, peak):
+            cumulative += peak_allowance if during_peak else off_peak_allowance
+            awarded = math.floor(cumulative + 1e-8)
+            quotas[i] = awarded - assigned
+            assigned = awarded
+    return quotas, daily_budgets
+
+
 def replay_corridor_policies(
     config: dict[str, Any],
     obs_df: pd.DataFrame,
@@ -782,8 +870,11 @@ def replay_corridor_policies(
     test_from: pd.Timestamp,
     budget_fractions: tuple[float, ...] = (0.10, 0.20, 0.35, 0.50, 0.75, 1.00),
     random_seeds: tuple[int, ...] = (42, 43, 44, 45, 46),
+    *,
+    historical_change_weights: dict[tuple[str, int], float] | None = None,
 ) -> tuple[list[dict[str, Any]], dict[str, Any]]:
-    """Replay Fixed, Oldest-First, and ML policies at corridor-level billing with time-weighted metrics."""
+    """Replay fixed, peak-hour, oldest-first, historical-change and ML policies."""
+    history_weights = historical_change_weights or {}
     corridors = config["corridors"]
     corridor_ids = [c["corridor_id"] for c in corridors]
     corridor_legs: dict[str, list[str]] = {
@@ -819,7 +910,8 @@ def replay_corridor_policies(
         remaining_cids.remove(best_cid)
 
     # Index pre-test history per leg so warm-start history is known only up to test_from
-    pre_test_df = obs_df[(obs_df["req_ts"] < test_from) & (~obs_df["detour_flag"])].copy()
+    pre_test_df = obs_df[(obs_df["req_ts"] < test_from) & (obs_df["avail_ts"] <= test_from)
+                         & (~obs_df["detour_flag"])].copy()
     pre_test_by_leg: dict[str, list[dict[str, Any]]] = defaultdict(list)
     for rec in pre_test_df.to_dict("records"):
         pre_test_by_leg[str(rec["leg_id"])].append(rec)
@@ -842,18 +934,15 @@ def replay_corridor_policies(
     ordered_snaps = sorted(snap_ts_map.keys(), key=lambda sid: snap_ts_map[sid])
     snap_times = [snap_ts_map[sid] for sid in ordered_snaps]
     n_snaps = len(ordered_snaps)
-    test_span_days = max(
-        1.0,
-        (snap_times[-1] - snap_times[0]).total_seconds() / 86400.0
-        + (0.04 if n_snaps > 1 else 1.0),
-    )
+    test_span_days = len({t.tz_convert(LOCAL_TZ).date() for t in snap_times})
 
     # Time-weights (Audit Fix #4): elapsed minutes between snapshot k and snapshot k+1
     raw_dts = [
-        min(360.0, max(1.0, (snap_times[i + 1] - snap_times[i]).total_seconds() / 60.0))
+        min(360.0, (snap_times[i + 1] - snap_times[i]).total_seconds() / 60.0)
         for i in range(n_snaps - 1)
     ]
-    default_dt = float(np.median(raw_dts)) if raw_dts else 30.0
+    positive_dts = [dt for dt in raw_dts if dt > 0]
+    default_dt = float(np.median(positive_dts)) if positive_dts else 30.0
     dt_minutes = raw_dts + [default_dt]
     total_eval_minutes = sum(dt_minutes)
 
@@ -869,41 +958,40 @@ def replay_corridor_policies(
         snap_ref.append(by_leg)
         snap_corridor_obs.append(by_cor)
 
-    # Count reference change onset timestamps for detection-delay evaluation
-    ref_changes: list[dict[str, Any]] = []
-    last_ref_state: dict[str, dict[str, Any]] = {}
-    for k, by_leg in enumerate(snap_ref):
-        t_k = snap_times[k]
+    # Compare against the state first observed in an eligible reference sweep.
+    # A subsequent material change ends the window for detecting this episode.
+    ref_changes = []
+    last_ref_state = {}
+    open_changes = {}
+    for by_leg in snap_ref:
         for lid, rec in by_leg.items():
             if rec["detour_flag"]:
                 continue
             prev = last_ref_state.get(lid)
-            if prev is not None:
-                if is_material_change(
-                    float(prev["duration_sec"]),
-                    float(prev["delay_ratio"]),
-                    int(prev["tier"]),
-                    float(rec["duration_sec"]),
-                    float(rec["delay_ratio"]),
-                    int(rec["tier"]),
-                ):
-                    ref_changes.append({"leg_id": lid, "changed_at": t_k, "snap_idx": k})
+            if prev is not None and _difference(prev, rec):
+                onset = rec["req_ts"]
+                if lid in open_changes:
+                    open_changes[lid]["end"] = onset
+                event = {"leg_id": lid, "onset": onset, "reference": rec, "end": None}
+                ref_changes.append(event)
+                open_changes[lid] = event
             last_ref_state[lid] = rec
 
     est = selected_artifact["estimator"]
     feat_cols = selected_artifact["features"]
-    full_calls = len(corridors) * n_snaps
+    if not any(not row["detour_flag"] for refs in snap_ref for row in refs.values()):
+        raise ValueError("No eligible reference readings in the test period")
 
     def _run_one_policy(
         policy_name: str,
         budget_fraction: float,
         seed: int = 42,
     ) -> dict[str, Any]:
-        total_budget = int(round(budget_fraction * full_calls))
-        # Policy state: ONLY receives observations from corridors this policy selected (avail <= t)
-        # Pre-test history is empty for cold-start? Actually cold start begins at test_from
-        # (only prior-day history before test_from is allowed in features if observed; cache starts fresh or seeded?
-        # Starting cache fresh at test_from treats all policies identically on cold start & measures coverage!).
+        quotas, daily_budgets = _daily_quotas(
+            snap_times, len(corridors), budget_fraction, peak_weighted=policy_name == "peak_hour",
+        )
+        total_budget = sum(daily_budgets.values())
+        # Pre-test observations supply history. All policies start with an empty map cache.
         policy_history: dict[str, list[dict[str, Any]]] = {
             lid: list(pre_test_by_leg[lid]) for lid in all_legs
         }
@@ -927,28 +1015,50 @@ def replay_corridor_policies(
         eta_err_min_len = 0.0
         eta_pct_err_min_len = 0.0
         known_ref_min_len = 0.0
-        obs_times_by_leg: dict[str, list[pd.Timestamp]] = defaultdict(list)
+        peak_calls = 0
+        pending = []
+        sequence = count()
+        delivered_by_leg = defaultdict(list)
+
+        def deliver_until(at, inclusive=True):
+            updates = defaultdict(list)
+            while pending and (pending[0][0] < at or (inclusive and pending[0][0] == at)):
+                available, _, obs = heapq.heappop(pending)
+                lid = obs["leg_id"]
+                previous = latest_cached.get(lid)
+                if previous is not None and previous["req_ts"] >= obs["req_ts"]:
+                    continue
+                if previous is not None:
+                    prev_cached[lid] = previous
+                latest_cached[lid] = obs
+                policy_history[lid].append(obs)
+                delivered_by_leg[lid].append((available, obs))
+                updates[lid].append((available, obs))
+            return updates
 
         for k in range(n_snaps):
             t_k = snap_times[k]
             dt_k = dt_minutes[k]
-            earned = int(((k + 1) * total_budget) // n_snaps)
-            quota = min(len(corridors), max(0, earned - spent))
+            deliver_until(t_k)
+            quota = quotas[k]
 
             chosen_cids: list[str] = []
             if quota > 0:
-                if policy_name in ("random_fixed", "optimized_fixed"):
+                if policy_name in ("random_fixed", "optimized_fixed", "peak_hour"):
                     for _ in range(quota):
                         chosen_cids.append(order[cursor % len(order)])
                         cursor += 1
-                elif policy_name == "optimized_oldest_first":
+                elif policy_name in ("optimized_oldest_first", "historical_change"):
                     scores = []
+                    band = _history_band(t_k)
                     for cid in corridor_ids:
                         gain = 0.0
                         for lid in corridor_legs[cid]:
                             c_obs = latest_cached.get(lid)
                             age_m = 1440.0 if c_obs is None else max(0.0, (t_k - c_obs["req_ts"]).total_seconds() / 60.0)
                             gain += leg_length_m[lid] * age_m
+                        if policy_name == "historical_change":
+                            gain *= history_weights.get((cid, band), 1.0)
                         scores.append((gain, cid))
                     scores.sort(key=lambda item: (-item[0], item[1]))
                     chosen_cids = [cid for _, cid in scores[:quota]]
@@ -1007,61 +1117,52 @@ def replay_corridor_policies(
                         corridor_scores.sort(key=lambda item: (-item[0], item[1]))
                         chosen_cids.extend(cid for _, cid in corridor_scores[:slots_left])
 
-            # Execute selected corridor calls -> reveal returned observations
+            # Spend at selection. Only eligible returned readings can enter the cache.
+            spent += len(chosen_cids)
+            if _peak_hour(t_k):
+                peak_calls += len(chosen_cids)
             for cid in chosen_cids:
-                spent += 1
                 for obs in snap_corridor_obs[k].get(cid, []):
-                    lid = str(obs["leg_id"])
-                    if lid in latest_cached:
-                        prev_cached[lid] = latest_cached[lid]
-                    latest_cached[lid] = obs
-                    obs_times_by_leg[lid].append(t_k)
                     if not obs["detour_flag"]:
-                        policy_history[lid].append(obs)
+                        heapq.heappush(pending, (max(t_k, obs["avail_ts"]), next(sequence), obs))
 
-            # Evaluate time-weighted state on hidden reference at snapshot k
-            ref_by_leg = snap_ref[k]
-            for lid, ref in ref_by_leg.items():
+            deliver_until(t_k)
+            start_cache = latest_cached.copy()
+            interval_end = t_k + pd.Timedelta(minutes=dt_k)
+            arrivals = deliver_until(interval_end, inclusive=False)
+            # Hold the sampled reference constant during its scoring interval.
+            # Split each leg's score when a selected reading actually arrives.
+            for lid, ref in snap_ref[k].items():
                 if ref["detour_flag"]:
                     continue
-                w_len = leg_length_m[lid] * dt_k
-                supported_ref_min_len += w_len
-                c_obs = latest_cached.get(lid)
-                if c_obs is None:
-                    unknown_min_len += w_len
-                    outdated_min_len += w_len
-                else:
-                    age_m = max(0.0, (t_k - c_obs["req_ts"]).total_seconds() / 60.0)
-                    if age_m <= 60.0:
-                        fresh60_min_len += w_len
-                    chg = is_material_change(
-                        float(c_obs["duration_sec"]),
-                        float(c_obs["delay_ratio"]),
-                        int(c_obs["tier"]),
-                        float(ref["duration_sec"]),
-                        float(ref["delay_ratio"]),
-                        int(ref["tier"]),
-                    )
-                    if chg:
+                length = leg_length_m[lid]
+                supported_ref_min_len += length * dt_k
+                start, cached = t_k, start_cache.get(lid)
+                for end, newer in [*arrivals.get(lid, ()), (interval_end, None)]:
+                    w_len = length * (end - start).total_seconds() / 60.0
+                    if cached is None:
+                        unknown_min_len += w_len
                         outdated_min_len += w_len
-                    abs_err = abs(float(c_obs["duration_sec"]) - float(ref["duration_sec"]))
-                    pct_err = abs_err / max(1.0, float(ref["duration_sec"])) * 100.0
-                    eta_err_min_len += abs_err * w_len
-                    eta_pct_err_min_len += pct_err * w_len
-                    known_ref_min_len += w_len
+                    else:
+                        fresh_until = min(end, cached["req_ts"] + pd.Timedelta(minutes=60))
+                        fresh60_min_len += length * max(0.0, (fresh_until - start).total_seconds()) / 60.0
+                        outdated_min_len += w_len * _difference(cached, ref)
+                        abs_err = abs(cached["duration_sec"] - ref["duration_sec"])
+                        eta_err_min_len += abs_err * w_len
+                        eta_pct_err_min_len += abs_err / max(1.0, ref["duration_sec"]) * 100.0 * w_len
+                        known_ref_min_len += w_len
+                    start, cached = end, newer
 
-        # Detection delay for reference changes
         delays = []
-        detected_60 = 0
-        for chg_ev in ref_changes:
-            lid = chg_ev["leg_id"]
-            t_chg = chg_ev["changed_at"]
-            obs_after = [ts for ts in obs_times_by_leg.get(lid, []) if ts >= t_chg]
-            if obs_after:
-                d_min = (obs_after[0] - t_chg).total_seconds() / 60.0
-                delays.append(d_min)
-                if d_min <= 60.0:
-                    detected_60 += 1
+        for event in ref_changes:
+            onset, end = event["onset"], event["end"]
+            for received, obs in delivered_by_leg[event["leg_id"]]:
+                if end is not None and received >= end:
+                    break
+                if obs["req_ts"] >= onset and not _difference(event["reference"], obs):
+                    delays.append((received - onset).total_seconds() / 60.0)
+                    break
+        detected_60 = sum(delay <= 60.0 for delay in delays)
 
         proj_30d_calls = spent * (30.0 / test_span_days)
         mapbox_usd = max(0.0, (proj_30d_calls - 10000.0) / 1000.0 * 2.0)
@@ -1072,6 +1173,8 @@ def replay_corridor_policies(
             "policy": policy_name,
             "allowed_calls": total_budget,
             "actual_api_calls": spent,
+            "mean_calls_per_beirut_day": round(spent / test_span_days, 2),
+            "peak_hour_calls": peak_calls,
             "projected_30d_calls": round(proj_30d_calls, 1),
             "projected_30d_mapbox_usd": round(mapbox_usd, 2),
             "projected_30d_google_pro_usd": round(google_pro_usd, 2),
@@ -1091,6 +1194,8 @@ def replay_corridor_policies(
         avg_rand = dict(rand_runs[0])
         for key in (
             "actual_api_calls",
+            "mean_calls_per_beirut_day",
+            "peak_hour_calls",
             "projected_30d_calls",
             "projected_30d_mapbox_usd",
             "projected_30d_google_pro_usd",
@@ -1106,7 +1211,7 @@ def replay_corridor_policies(
             avg_rand[key] = round(float(np.mean(vals)), 4) if vals else None
         rows.append(avg_rand)
 
-        for pol in ("optimized_fixed", "optimized_oldest_first", "optimized_ml"):
+        for pol in ("optimized_fixed", "peak_hour", "optimized_oldest_first", "historical_change", "optimized_ml"):
             rows.append(_run_one_policy(pol, frac))
 
     meta = {
@@ -1117,8 +1222,41 @@ def replay_corridor_policies(
         "leg_count": len(all_legs),
         "total_directed_km": round(total_target_len_m / 1000.0, 2),
         "reference_change_events": len(ref_changes),
+        "reference_support_fraction": round(
+            sum(leg_length_m[lid] * dt for refs, dt in zip(snap_ref, dt_minutes)
+                for lid, ref in refs.items() if not ref["detour_flag"])
+            / (total_target_len_m * total_eval_minutes), 4,
+        ),
+        "daily_full_poll_calls": _daily_quotas(snap_times, len(corridors), 1.0, False)[1],
+        "peak_hours_local": ["07:00–10:00", "16:00–19:30"],
+        "reference_scoring": "Hold sampled eligible leg estimates until the next sweep, capped at 360 minutes",
+
     }
     return rows, meta
+
+
+def _budgets_meeting_limits(policy_rows, max_outdated_rate: float, max_eta_mae_sec: float):
+    """Report the cheapest observed passing result per policy and for the whole comparison."""
+    by_policy = dict.fromkeys(row["policy"] for row in policy_rows)
+
+    def ranking(row):
+        return row["actual_api_calls"], row["time_weighted_outdated_rate"], row["eta_mae_sec"], row["budget_fraction"]
+
+    for row in policy_rows:
+        mae = row["eta_mae_sec"]
+        if mae is None or not math.isfinite(mae):
+            continue
+        if row["time_weighted_outdated_rate"] <= max_outdated_rate and mae <= max_eta_mae_sec:
+            policy = row["policy"]
+            if by_policy[policy] is None or ranking(row) < ranking(by_policy[policy]):
+                by_policy[policy] = row
+    passing = [row for row in by_policy.values() if row is not None]
+    return {
+        "max_outdated_rate": max_outdated_rate,
+        "max_eta_mae_sec": max_eta_mae_sec,
+        "lowest_tested_by_policy": by_policy,
+        "lowest_tested_overall": min(passing, key=ranking) if passing else None,
+    }
 
 
 def _render_study_plots(
@@ -1126,25 +1264,31 @@ def _render_study_plots(
     selected_artifact: dict[str, Any],
     output_dir: Path,
     learning_df: pd.DataFrame | None = None,
+    budget_results: dict[str, Any] | None = None,
 ) -> None:
     # 1. Budget Tradeoff (Outdated Rate, ETA MAE, Freshness 60m)
     fig, axes = plt.subplots(1, 3, figsize=(16, 5))
     styles = {
         "random_fixed": ("o--", "#64748b", "Random Corridors + Fixed"),
         "optimized_fixed": ("s-", "#2563eb", "Optimized Corridors + Fixed"),
+        "peak_hour": ("v-", "#7c3aed", "Peak-Hour Polling"),
         "optimized_oldest_first": ("^-", "#059669", "Optimized + Oldest-First"),
+        "historical_change": ("P-", "#b45309", "Historical Change"),
         "optimized_ml": ("D-", "#dc2626", "Optimized + ML Refresh"),
     }
     for pol, (fmt, color, label) in styles.items():
         sub = policy_df[policy_df["policy"] == pol].sort_values("budget_fraction")
-        x = sub["budget_fraction"] * 100.0
+        x = sub["mean_calls_per_beirut_day"]
         axes[0].plot(x, sub["time_weighted_outdated_rate"] * 100.0, fmt, color=color, label=label, linewidth=2)
         axes[1].plot(x, sub["eta_mae_sec"], fmt, color=color, label=label, linewidth=2)
         axes[2].plot(x, sub["fresh_60min_fraction"] * 100.0, fmt, color=color, label=label, linewidth=2)
 
-    axes[0].set(xlabel="Budget (% of Full Polling)", ylabel="Time-Weighted Outdated / Unknown (%)", title="Outdated Rate (Lower is Better)")
-    axes[1].set(xlabel="Budget (% of Full Polling)", ylabel="Known Corridor ETA MAE (sec)", title="Live ETA Error (Lower is Better)")
-    axes[2].set(xlabel="Budget (% of Full Polling)", ylabel="Observed Within 60 Min (%)", title="60-Minute Freshness (Higher is Better)")
+    axes[0].set(xlabel="Simulated requests per observed Beirut day", ylabel="Time-Weighted Outdated / Unknown (%)", title="Outdated Rate (Lower is Better)")
+    axes[1].set(xlabel="Simulated requests per observed Beirut day", ylabel="Known Corridor ETA MAE (sec)", title="Live ETA Error (Lower is Better)")
+    axes[2].set(xlabel="Simulated requests per observed Beirut day", ylabel="Observed Within 60 Min (%)", title="60-Minute Freshness (Higher is Better)")
+    if budget_results is not None:
+        axes[0].axhline(100 * budget_results["max_outdated_rate"], color="#475569", linestyle=":", label="Quality limit")
+        axes[1].axhline(budget_results["max_eta_mae_sec"], color="#475569", linestyle=":", label="Quality limit")
     for ax in axes:
         ax.grid(alpha=0.25)
         ax.legend(fontsize=8)
@@ -1199,15 +1343,26 @@ def run_corridor_study(
     budget_fractions: tuple[float, ...] = (0.10, 0.20, 0.35, 0.50, 0.75, 1.00),
     compute_learning_curve: bool = False,
     plot: bool = True,
+    route_audit: Path | None = None,
+    max_outdated_rate: float | None = None,
+    max_eta_mae_sec: float | None = None,
 ) -> dict[str, Any]:
     """Run the full Greater Beirut corridor ML training, selection, replay & report generation."""
+    if (max_outdated_rate is None) != (max_eta_mae_sec is None):
+        raise ValueError("Provide both quality limits or omit both")
+    if max_outdated_rate is not None and not (
+        0 <= max_outdated_rate <= 1 and math.isfinite(max_eta_mae_sec) and max_eta_mae_sec >= 0
+    ):
+        raise ValueError("Outdated-rate limit must be between 0 and 1 and ETA MAE limit must be finite and nonnegative")
     output_dir = Path(output_dir)
     output_dir.mkdir(parents=True, exist_ok=True)
 
-    config, obs_df, weather_df = load_corridor_dataset(config_path, data_dir, git_ref)
+    config, obs_df, weather_df = load_corridor_dataset(config_path, data_dir, git_ref, route_audit=route_audit)
     weather_records = build_weather_lookup(weather_df)
 
-    t_b, t_f, split_meta = resolve_chronological_splits(obs_df, train_before, test_from)
+    t_b, t_f, split_meta = resolve_chronological_splits(
+        obs_df.loc[~obs_df["detour_flag"]], train_before, test_from,
+    )
     obs_df, baselines = apply_training_free_flow_baseline(obs_df, t_b)
     examples_df, prep_meta = build_supervised_examples(obs_df, weather_records)
 
@@ -1221,8 +1376,14 @@ def run_corridor_study(
         min_val_days=min_val_days,
     )
 
+    history_weights, history_meta = fit_historical_change_weights(obs_df, t_b)
     policy_rows, replay_meta = replay_corridor_policies(
-        config, obs_df, weather_records, chosen_artifact, t_f, budget_fractions=budget_fractions
+        config, obs_df, weather_records, chosen_artifact, t_f, budget_fractions=budget_fractions,
+        historical_change_weights=history_weights,
+    )
+    budget_results = (
+        _budgets_meeting_limits(policy_rows, max_outdated_rate, max_eta_mae_sec)
+        if max_outdated_rate is not None else None
     )
 
     # Optional prefix learning curve on fixed final validation+test cutoffs
@@ -1245,8 +1406,10 @@ def run_corridor_study(
                     min_val_targets=min_val_targets,
                     min_val_days=min_val_days,
                 )
+                sub_history, _ = fit_historical_change_weights(sub_obs, t_b)
                 sub_pol, _ = replay_corridor_policies(
-                    config, sub_obs, weather_records, sub_art, t_f, budget_fractions=(0.35,)
+                    config, sub_obs, weather_records, sub_art, t_f, budget_fractions=(0.35,),
+                    historical_change_weights=sub_history,
                 )
                 ml_row = next(r for r in sub_pol if r["policy"] == "optimized_ml")
                 old_row = next(r for r in sub_pol if r["policy"] == "optimized_oldest_first")
@@ -1276,15 +1439,17 @@ def run_corridor_study(
     dump(chosen_artifact, output_dir / "selected_model.joblib")
 
     if plot:
-        _render_study_plots(policy_df, chosen_artifact, output_dir, learning_df)
+        _render_study_plots(policy_df, chosen_artifact, output_dir, learning_df, budget_results)
 
     report = {
         "corridors_version": config["corridors_version"],
         "graph_version": config["graph_version"],
         "split": {"train_before": t_b.isoformat(), "test_from": t_f.isoformat(), **split_meta},
-        "preparation": prep_meta,
+        "preparation": {**prep_meta, "route_geometry_audited": route_audit is not None},
         "training": train_summary,
         "replay": replay_meta,
+        "historical_change_policy": history_meta,
+        "quality_limits": budget_results,
         "baselines_sample_count": len(baselines),
         "models": model_records,
         "policies": policy_rows,
@@ -1311,6 +1476,17 @@ def run_corridor_study(
             f"| {r['budget_fraction']:.0%} | {r['policy']} | {r['actual_api_calls']} | "
             f"{r['time_weighted_outdated_rate']:.1%} | {mae} | {r['fresh_60min_fraction']:.1%} |"
         )
+    if budget_results is not None:
+        lines.extend([
+            "", "## Lowest tested budgets meeting both quality limits", "",
+            f"Outdated or unknown ≤ {max_outdated_rate:.1%} and ETA MAE ≤ {max_eta_mae_sec:g} seconds.",
+            "", "| Policy | Requests per observed day | Budget fraction |", "| --- | ---: | ---: |",
+        ])
+        for policy, row in budget_results["lowest_tested_by_policy"].items():
+            if row is None:
+                lines.append(f"| {policy} | No tested budget passed | — |")
+            else:
+                lines.append(f"| {policy} | {row['mean_calls_per_beirut_day']:g} | {row['budget_fraction']:.0%} |")
     (output_dir / "STUDY_SUMMARY.md").write_text("\n".join(lines) + "\n", encoding="utf-8")
     return report
 
@@ -1322,6 +1498,7 @@ def main() -> None:
     src.add_argument("--git-ref", help="Git ref (e.g., origin/data-collection) to read data/beirut_corridors_live/*")
     parser.add_argument("--config", type=Path, default=DEFAULT_CORRIDORS_CONFIG)
     parser.add_argument("--output", type=Path, default=DEFAULT_OUTPUT_DIR)
+    parser.add_argument("--route-audit", type=Path, help="Leg geometry audit CSV from the same data and config")
     parser.add_argument("--train-before", help="Explicit UTC/ISO train cutoff")
     parser.add_argument("--test-from", help="Explicit UTC/ISO test cutoff")
     parser.add_argument("--min-train-days", type=int, default=2)
@@ -1329,6 +1506,8 @@ def main() -> None:
     parser.add_argument("--min-train-targets", type=int, default=100)
     parser.add_argument("--min-val-targets", type=int, default=30)
     parser.add_argument("--budget-fractions", type=float, nargs="+", default=[0.10, 0.20, 0.35, 0.50, 0.75, 1.00])
+    parser.add_argument("--max-outdated-rate", type=float, help="Optional quality limit as a fraction (0–1)")
+    parser.add_argument("--max-eta-mae-sec", type=float, help="Optional ETA mean absolute error limit in seconds")
     parser.add_argument("--learning-curve", action="store_true")
     parser.add_argument("--no-plot", action="store_true")
     args = parser.parse_args()
@@ -1348,6 +1527,9 @@ def main() -> None:
             budget_fractions=tuple(args.budget_fractions),
             compute_learning_curve=args.learning_curve,
             plot=not args.no_plot,
+            route_audit=args.route_audit,
+            max_outdated_rate=args.max_outdated_rate,
+            max_eta_mae_sec=args.max_eta_mae_sec,
         )
     except (OSError, ValueError, RuntimeError) as err:
         parser.exit(1, f"Corridor study error: {err}\n")

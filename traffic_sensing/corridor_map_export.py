@@ -22,24 +22,11 @@ from shapely.ops import linemerge
 
 from .corridor_study import classify_tier, load_corridor_dataset
 from .road_graph import DEFAULT_GRAPH, load_road_graph
+from .spatial_inference import ARTERIAL_HIGHWAYS, build_unmonitored_edge_inference_refs, norm_highway
 
 DEFAULT_CORRIDORS_CONFIG = Path(__file__).resolve().parent.parent / "config" / "beirut_corridors.json"
 DEFAULT_OUTPUT_DIR = Path(__file__).resolve().parent.parent / "outputs" / "beirut_corridor_map"
 VENDOR_DIR = Path(__file__).resolve().parent.parent / "map_viewer" / "dist" / "vendor"
-ARTERIAL_HIGHWAYS = frozenset(
-    {
-        "motorway",
-        "motorway_link",
-        "trunk",
-        "trunk_link",
-        "primary",
-        "primary_link",
-        "secondary",
-        "secondary_link",
-        "tertiary",
-        "tertiary_link",
-    }
-)
 MAX_UNMONITORED_GEOJSON_BYTES = 5_000_000
 
 
@@ -73,27 +60,28 @@ def _opt_int(val: Any, default: int) -> int:
     return int(num)
 
 
-def _norm_highway(raw: Any) -> str:
-    """Normalize an OSM highway attribute (scalar or list-like string) to lowercase text."""
-    if isinstance(raw, (list, tuple, set)):
-        return str(next(iter(raw), "unclassified")).lower()
-    text = str(raw or "unclassified").strip()
-    if text.startswith("[") and text.endswith("]"):
-        text = text.strip("[]").split(",")[0].strip(" '\"")
-    return text.lower() or "unclassified"
-
-
 def _round_coords(coords: Any, precision: int = 5) -> list[list[float]]:
     """Round coordinate sequences to 5 decimals (~1m) to keep GeoJSON compact."""
     return [[round(float(x), precision), round(float(y), precision)] for x, y, *_ in coords]
 
 
-def _build_unmonitored_background_geojson(network, config: dict[str, Any]) -> dict[str, Any]:
+def _build_unmonitored_background_geojson(
+    network,
+    config: dict[str, Any],
+    spatial_radius_m: float = 750.0,
+) -> dict[str, Any]:
     """Build compact GeoJSON of Greater Beirut graph edges not covered by monitored corridors."""
     covered_edges: set[int] = set()
     for corridor in config["corridors"]:
         for leg in corridor["legs"]:
             covered_edges.update(int(eid) for eid in leg["edge_ids"])
+
+    if spatial_radius_m > 0:
+        leg_id_list, refs_by_pair = build_unmonitored_edge_inference_refs(
+            network, config, max_radius_m=float(spatial_radius_m), top_k=3
+        )
+    else:
+        leg_id_list, refs_by_pair = [], {}
 
     def _collect_features(arterial_only: bool) -> list[dict[str, Any]]:
         seen_pairs: set[tuple[int, int, str]] = set()
@@ -102,7 +90,7 @@ def _build_unmonitored_background_geojson(network, config: dict[str, Any]) -> di
             eid = int(data["edge_id"])
             if eid in covered_edges:
                 continue
-            hw = _norm_highway(data.get("highway"))
+            hw = norm_highway(data.get("highway"))
             is_arterial = hw in ARTERIAL_HIGHWAYS
             if arterial_only and not is_arterial:
                 continue
@@ -116,23 +104,33 @@ def _build_unmonitored_background_geojson(network, config: dict[str, Any]) -> di
             coords = _round_coords(geom.coords)
             if len(coords) < 2:
                 continue
+            props: dict[str, Any] = {
+                "highway": hw,
+                "road_class": "arterial" if is_arterial else "local",
+            }
+            ref_info = refs_by_pair.get(pair_key)
+            if ref_info is not None:
+                props["infer_dist_m"] = ref_info["nearest_dist_m"]
+                props["infer_refs"] = ref_info["refs"]
             feats.append(
                 {
                     "type": "Feature",
                     "geometry": {"type": "LineString", "coordinates": coords},
-                    "properties": {
-                        "highway": hw,
-                        "road_class": "arterial" if is_arterial else "local",
-                    },
+                    "properties": props,
                 }
             )
         return feats
 
     features = _collect_features(arterial_only=False)
-    payload = {"type": "FeatureCollection", "features": features}
+    payload: dict[str, Any] = {
+        "type": "FeatureCollection",
+        "infer_radius_m": float(spatial_radius_m),
+        "infer_leg_ids": leg_id_list,
+        "features": features,
+    }
     if len(json.dumps(payload, separators=(",", ":")).encode("utf-8")) > MAX_UNMONITORED_GEOJSON_BYTES:
         features = _collect_features(arterial_only=True)
-        payload = {"type": "FeatureCollection", "features": features}
+        payload["features"] = features
     return payload
 
 
@@ -207,6 +205,7 @@ def _build_html_page(has_local_vendor: bool) -> str:
   .stat-label {{ font-size: 10px; color: #94a3b8; }}
   .stat-val {{ font-size: 14px; font-weight: 700; color: #f1f5f9; }}
   .controls-row {{ display: flex; align-items: center; justify-content: space-between; gap: 8px; margin-top: 10px; font-size: 12px; }}
+  .chk-col {{ display: flex; flex-direction: column; gap: 4px; }}
   .chk-label {{ display: flex; align-items: center; gap: 6px; color: #cbd5e1; cursor: pointer; }}
   .theme-btn {{
     background: #1e293b; color: #e2e8f0; border: 1px solid #475569; border-radius: 6px;
@@ -226,6 +225,7 @@ def _build_html_page(has_local_vendor: bool) -> str:
     border-radius: 8px; padding: 10px 14px; font-size: 12px; line-height: 1.6;
   }}
   .swatch {{ display: inline-block; width: 14px; height: 4px; margin-right: 7px; vertical-align: middle; border-radius: 2px; }}
+  .swatch-dashed {{ display: inline-block; width: 14px; height: 0; border-top: 2.5px dashed #38bdf8; margin-right: 7px; vertical-align: middle; }}
   .leaflet-popup-content {{ color: #0f172a; font-size: 12px; line-height: 1.45; }}
 </style>
 </head>
@@ -246,7 +246,10 @@ def _build_html_page(has_local_vendor: bool) -> str:
     <div class="stat-box"><div class="stat-label">Detours Flagged</div><div class="stat-val" id="st-detour">--</div></div>
   </div>
   <div class="controls-row">
-    <label class="chk-label"><input id="toggle-unmonitored" type="checkbox" checked /> Unmonitored roads</label>
+    <div class="chk-col">
+      <label class="chk-label"><input id="toggle-unmonitored" type="checkbox" checked /> Unmonitored roads</label>
+      <label class="chk-label"><input id="toggle-inferred" type="checkbox" checked /> Inferred arterials (Stage C)</label>
+    </div>
     <button id="toggle-theme" class="theme-btn" type="button">Basemap: Dark</button>
   </div>
   <div id="baseline-note" class="baseline-note" style="display:none;"></div>
@@ -258,11 +261,13 @@ def _build_html_page(has_local_vendor: bool) -> str:
   <div><span class="swatch" style="background:#f97316;"></span>Heavy (1.55x – 2.10x)</div>
   <div><span class="swatch" style="background:#ef4444;"></span>Severe Jam (&ge; 2.10x)</div>
   <div><span class="swatch" style="background:#94a3b8;"></span>Missing Corridor Poll</div>
+  <div id="legend-inferred"><span class="swatch-dashed"></span>Inferred Arterial (Stage C)</div>
   <div><span class="swatch" style="background:#475569;height:2px;"></span>Unmonitored Road (Unknown)</div>
 </div>
 {js_tag}
 <script>
 const TIER_COLORS = {{ 0: "#22c55e", 1: "#eab308", 2: "#f97316", 3: "#ef4444" }};
+const TIER_LABELS = {{ 0: "Free Flow", 1: "Moderate", 2: "Heavy", 3: "Severe Jam" }};
 const map = L.map("map", {{ center: [33.872, 35.528], zoom: 12, preferCanvas: true }});
 L.tileLayer("https://tile.openstreetmap.org/{{z}}/{{x}}/{{y}}.png", {{
   attribution: "&copy; OpenStreetMap contributors", maxZoom: 19
@@ -272,36 +277,99 @@ let geoLayer = null;
 let unmonitoredLayer = null;
 let geoBase = null;
 let snapData = null;
+let unmonData = null;
+let currentSnap = null;
+
+function classifyTier(dr) {{
+  if (dr < 1.20) return 0;
+  if (dr < 1.55) return 1;
+  if (dr < 2.10) return 2;
+  return 3;
+}}
+
+function computeInferredState(f, snap) {{
+  if (!snap || !unmonData || !unmonData.infer_leg_ids || !f.properties || !f.properties.infer_refs) return null;
+  const legIds = unmonData.infer_leg_ids;
+  let num = 0.0, den = 0.0;
+  for (const [legIdx, w] of f.properties.infer_refs) {{
+    const lid = legIds[legIdx];
+    const rec = lid ? snap.legs[lid] : null;
+    if (rec && rec.delay_ratio != null) {{
+      num += w * rec.delay_ratio;
+      den += w;
+    }}
+  }}
+  if (den <= 0.0) return null;
+  const dr = Math.round((num / den) * 100) / 100;
+  return {{ delay_ratio: dr, tier: classifyTier(dr) }};
+}}
 
 function styleUnmonitored(f) {{
+  const showInferred = document.getElementById("toggle-inferred").checked;
+  if (showInferred && currentSnap && f.properties && f.properties.infer_refs) {{
+    const inf = computeInferredState(f, currentSnap);
+    if (inf) {{
+      return {{
+        color: TIER_COLORS[inf.tier] || "#94a3b8",
+        weight: 2.6,
+        opacity: 0.72,
+        dashArray: "5, 5",
+      }};
+    }}
+  }}
   const isDark = document.body.classList.contains("dark-basemap");
   const isArterial = f.properties && f.properties.road_class === "arterial";
   return {{
     color: isDark ? (isArterial ? "#475569" : "#334155") : (isArterial ? "#64748b" : "#94a3b8"),
     weight: isArterial ? 1.8 : 1.0,
     opacity: isArterial ? 0.52 : 0.30,
+    dashArray: null,
   }};
 }}
 
-function renderBaselineNote(summary) {{
+function buildUnmonitoredPopup(f) {{
+  const p = f.properties || {{}};
+  const hw = p.highway || "road";
+  const showInferred = document.getElementById("toggle-inferred").checked;
+  const inf = showInferred ? computeInferredState(f, currentSnap) : null;
+  if (inf) {{
+    const si = (snapData && snapData.spatial_inference) || {{}};
+    const maeNote = si.delay_ratio_mae != null
+      ? `<br>Stage C LSO Val MAE: <b>${{si.delay_ratio_mae}}</b> ratio (${{si.speed_mae_kph}} km/h)`
+      : "";
+    return `<b>Inferred ${{hw}} (NOT directly probed)</b><br>` +
+      `Est. Delay Ratio: <b>${{inf.delay_ratio}}x</b> (${{TIER_LABELS[inf.tier]}})<br>` +
+      `Nearest Probe: <b>${{p.infer_dist_m}} m</b>` + maeNote;
+  }}
+  return `<b>Unmonitored Street (${{hw}})</b><br>State: <b>Unknown</b> (outside validated inference toggle/radius).`;
+}}
+
+function renderBaselineNote(summary, si) {{
   const el = document.getElementById("baseline-note");
   if (!summary) {{ el.style.display = "none"; return; }}
   el.style.display = "block";
+  let text = "";
   if (summary.mode === "osm_fallback") {{
     el.className = "baseline-note";
-    el.textContent = "Baseline: temporary OSM speed-limit fallback (overnight 03:07 AM Beirut baseline not collected yet; daytime ratios look redder against static speed limits).";
+    text = "Baseline: temporary OSM speed-limit fallback (overnight 03:07 AM Beirut baseline not collected yet; daytime ratios look redder against static speed limits).";
   }} else if (summary.mode === "overnight_03am") {{
     el.className = "baseline-note ok";
-    el.textContent = `Baseline: anchored to 03:00 AM overnight median across ${{summary.overnight_03am_legs}} legs.`;
+    text = `Baseline: anchored to 03:00 AM overnight median across ${{summary.overnight_03am_legs}} legs.`;
   }} else {{
     el.className = "baseline-note";
-    el.textContent = `Baseline: ${{summary.overnight_03am_legs}} overnight 03:00 AM legs, ${{summary.osm_fallback_legs}} OSM speed-limit fallback legs.`;
+    text = `Baseline: ${{summary.overnight_03am_legs}} overnight 03:00 AM legs, ${{summary.osm_fallback_legs}} OSM speed-limit fallback legs.`;
   }}
+  if (si && si.radius_m > 0 && si.inferred_features > 0) {{
+    text += ` Stage C infers ${{si.inferred_features}} nearby arterials (&le;${{Math.round(si.radius_m)}}m` +
+      (si.delay_ratio_mae != null ? `, LSO MAE ${{si.delay_ratio_mae}}` : "") + `).`;
+  }}
+  el.innerHTML = text;
 }}
 
 function renderSnapshot(idx) {{
   if (!geoBase || !snapData) return;
   const snap = snapData.snapshots[idx];
+  currentSnap = snap;
   const filterCid = document.getElementById("corridor-filter").value;
   document.getElementById("snap-select").value = String(idx);
   document.getElementById("snap-slider").value = String(idx);
@@ -336,7 +404,10 @@ function renderSnapshot(idx) {{
       layer.bindTooltip(`${{p.corridor_id}} | ${{rec ? rec.live_speed_kph + " km/h (" + rec.delay_ratio + "x)" : "n/a"}}`);
     }}
   }}).addTo(map);
-  if (unmonitoredLayer && map.hasLayer(unmonitoredLayer)) unmonitoredLayer.bringToBack();
+  if (unmonitoredLayer && map.hasLayer(unmonitoredLayer)) {{
+    unmonitoredLayer.setStyle(styleUnmonitored);
+    unmonitoredLayer.bringToBack();
+  }}
   geoLayer.bringToFront();
 
   const avg = (arr) => arr.length ? (arr.reduce((a, b) => a + b, 0) / arr.length) : null;
@@ -360,12 +431,17 @@ Promise.all([
   .then(([geo, snaps, unmon]) => {{
     geoBase = geo;
     snapData = snaps;
+    unmonData = unmon;
+    const si = snaps.spatial_inference || {{}};
+    if (si.radius_m > 0) {{
+      document.getElementById("legend-inferred").innerHTML =
+        `<span class="swatch-dashed"></span>Inferred Arterial (&le;${{Math.round(si.radius_m)}}m, Stage C)`;
+    }}
     if (unmon && unmon.features && unmon.features.length) {{
       unmonitoredLayer = L.geoJSON(unmon, {{
         style: styleUnmonitored,
         onEachFeature: (f, layer) => {{
-          const hw = (f.properties && f.properties.highway) || "road";
-          layer.bindPopup(`<b>Unmonitored Street (${{hw}})</b><br>State: <b>Unknown</b> (not in active corridor probes; never guessed).`);
+          layer.bindPopup(() => buildUnmonitoredPopup(f));
         }}
       }}).addTo(map);
     }}
@@ -392,6 +468,9 @@ Promise.all([
       if (e.target.checked) {{ unmonitoredLayer.addTo(map); unmonitoredLayer.bringToBack(); if (geoLayer) geoLayer.bringToFront(); }}
       else {{ map.removeLayer(unmonitoredLayer); }}
     }});
+    document.getElementById("toggle-inferred").addEventListener("change", () => {{
+      if (unmonitoredLayer) unmonitoredLayer.setStyle(styleUnmonitored);
+    }});
     document.getElementById("toggle-theme").addEventListener("click", (e) => {{
       const isDark = document.body.classList.toggle("dark-basemap");
       e.target.textContent = isDark ? "Basemap: Dark" : "Basemap: Light";
@@ -400,7 +479,7 @@ Promise.all([
     sel.addEventListener("change", () => renderSnapshot(Number(sel.value)));
     slider.addEventListener("input", () => renderSnapshot(Number(slider.value)));
     cFilter.addEventListener("change", () => renderSnapshot(Number(sel.value)));
-    renderBaselineNote(snaps.baseline_summary);
+    renderBaselineNote(snaps.baseline_summary, si);
     renderSnapshot(Math.max(0, snaps.snapshots.length - 1));
   }})
   .catch(err => {{ document.getElementById("meta-line").textContent = "Serve over HTTP (`python -m http.server`) to load JSON: " + err; }});
@@ -416,12 +495,40 @@ def export_corridor_map(
     data_dir: Path | None = None,
     git_ref: str | None = None,
     output_dir: Path = DEFAULT_OUTPUT_DIR,
+    spatial_report: Path | None = None,
+    spatial_radius_m: float | None = None,
 ) -> dict[str, Any]:
     """Export interactive Beirut corridor GeoJSON, unmonitored road context, snapshots JSON, and HTML viewer."""
     config, obs_df, weather_df = load_corridor_dataset(config_path, data_dir, git_ref)
     network = load_road_graph(graph_path)
     leg_geoms = _build_leg_geometries(network, config)
-    unmonitored_geojson = _build_unmonitored_background_geojson(network, config)
+
+    spatial_meta: dict[str, Any] = {}
+    if spatial_report is not None and Path(spatial_report).exists():
+        rep = json.loads(Path(spatial_report).read_text(encoding="utf-8"))
+        bm = rep.get("best_model_metrics", {})
+        spatial_meta = {
+            "best_model": rep.get("best_model"),
+            "validated_radius_m": float(rep.get("validated_radius_m", 0.0)),
+            "delay_ratio_mae": bm.get("delay_ratio_mae"),
+            "speed_mae_kph": bm.get("speed_mae_kph"),
+            "tier_within1_acc": bm.get("tier_within1_acc"),
+        }
+
+    if spatial_radius_m is not None:
+        effective_radius = float(spatial_radius_m)
+    elif spatial_meta:
+        effective_radius = float(spatial_meta["validated_radius_m"])
+    else:
+        effective_radius = 750.0
+
+    unmonitored_geojson = _build_unmonitored_background_geojson(
+        network, config, spatial_radius_m=effective_radius
+    )
+    inferred_features = sum(
+        1 for feat in unmonitored_geojson["features"] if "infer_refs" in feat["properties"]
+    )
+    spatial_meta.update({"radius_m": effective_radius, "inferred_features": inferred_features})
 
     # For map display, anchor baseline_ff_sec to overnight median if available else expected_free_flow_sec
     ff_by_leg: dict[str, float] = {}
@@ -538,6 +645,7 @@ def export_corridor_map(
             {
                 "corridors_version": config["corridors_version"],
                 "baseline_summary": baseline_summary,
+                "spatial_inference": spatial_meta,
                 "snapshots": snapshots_list,
             }
         ),
@@ -556,6 +664,8 @@ def export_corridor_map(
         "snapshots": len(snapshots_list),
         "features": len(features),
         "unmonitored_features": len(unmonitored_geojson["features"]),
+        "inferred_features": inferred_features,
+        "spatial_radius_m": effective_radius,
         "baseline_mode": baseline_mode,
         "latest_snapshot": latest_snap["beirut_label"],
         "output_dir": str(output_dir.resolve()),
@@ -570,6 +680,8 @@ def main() -> None:
     parser.add_argument("--config", type=Path, default=DEFAULT_CORRIDORS_CONFIG)
     parser.add_argument("--graph", type=Path, default=DEFAULT_GRAPH)
     parser.add_argument("--output", type=Path, default=DEFAULT_OUTPUT_DIR)
+    parser.add_argument("--spatial-report", type=Path, default=None)
+    parser.add_argument("--spatial-radius-m", type=float, default=None)
     args = parser.parse_args()
 
     res = export_corridor_map(
@@ -578,6 +690,8 @@ def main() -> None:
         data_dir=args.data_dir,
         git_ref=args.git_ref,
         output_dir=args.output,
+        spatial_report=args.spatial_report,
+        spatial_radius_m=args.spatial_radius_m,
     )
     print(json.dumps(res, indent=2))
 

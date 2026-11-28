@@ -1,0 +1,13 @@
+.git
+.github
+.env
+.env.*
+.venv
+__pycache__
+*.pyc
+*.pyo
+docs/
+tests/
+output/beirut_graph.graphml
+outputs/external_validation/apify/raw/
+outputs/spatial_coverage_benchmark/

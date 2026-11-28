@@ -116,6 +116,7 @@ class CorridorPipelineTests(unittest.TestCase):
         subset = self.corridors_data["corridors"][:2]
         payload = build_apify_directions_payload(subset)
         self.assertEqual(len(payload["routes"]), 2)
+        self.assertEqual(payload["modes"], ["driving"])
         self.assertEqual(len(payload["routes"][0]["waypoints"]), subset[0]["checkpoint_count"] - 2)
 
         items = [

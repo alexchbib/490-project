@@ -1,0 +1,9 @@
+services:
+  beirut-traffic-api:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    container_name: beirut-traffic-api
+    ports:
+      - "8000:8000"
+    restart: unless-stopped

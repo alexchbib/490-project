@@ -389,7 +389,7 @@ def build_apify_directions_payload(corridors: list[dict[str, Any]]) -> dict[str,
                 "waypoints": [f"{cp['lat']},{cp['lon']}" for cp in cps[1:-1]],
             }
         )
-    return {"routes": routes}
+    return {"routes": routes, "modes": ["driving"]}
 
 
 def _parse_duration_sec(val: Any) -> float | None:

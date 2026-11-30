@@ -16,21 +16,26 @@ import os
 from pathlib import Path
 from typing import Any
 
-from fastapi import FastAPI, HTTPException, Query
+from fastapi import FastAPI, HTTPException, Query, Request
+from fastapi.exception_handlers import request_validation_exception_handler
+from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse, RedirectResponse
 from fastapi.staticfiles import StaticFiles
 import joblib
-import numpy as np
 import pandas as pd
-from pydantic import BaseModel, Field
+from pydantic import AwareDatetime, BaseModel, ConfigDict, Field, model_validator
 
-from .corridor_study import TIER_NAMES, classify_tier
-from .road_graph import haversine_m
-from .spatial_inference import ARTERIAL_HIGHWAYS, highway_rank, kernel_weight, norm_highway
+from .corridor_study import (
+    TIER_NAMES, _predict_pos_prob, classify_tier, rank_refresh_corridors, sentinel_block,
+)
+from .spatial_inference import (
+    API_SPATIAL_ESTIMATOR, API_SPATIAL_RADIUS_M, ARTERIAL_HIGHWAYS,
+    estimate_midpoint_delay, midpoint_catalog, norm_highway, rank_midpoint_probes,
+)
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
 DEFAULT_MODEL_PATH = Path(
-    os.environ.get("MODEL_PATH", REPO_ROOT / "outputs" / "corridor_study_nov28" / "selected_model.joblib")
+    os.environ.get("MODEL_PATH", REPO_ROOT / "outputs" / "corridor_study" / "selected_model.joblib")
 )
 DEFAULT_CORRIDORS_CONFIG = Path(
     os.environ.get("CORRIDORS_CONFIG", REPO_ROOT / "config" / "beirut_corridors.json")
@@ -47,12 +52,14 @@ DEFAULT_MAP_DIR = Path(
 
 
 class RefreshPredictionRequest(BaseModel):
-    """Feature payload matching Stage B `hist_gbdt__history` inputs (unknown history falls back cleanly to NaN)."""
+    """Stage B input features. The selected artifact determines which features are used."""
+
+    model_config = ConfigDict(allow_inf_nan=False)
 
     corridor_id: str | None = Field(default=None, description="Optional corridor ID to auto-populate defaults.")
     age_minutes: float = Field(ge=0.0, description="Minutes elapsed since the cached observation.")
-    last_delay_ratio: float = Field(ge=0.5, le=10.0, description="Last observed delay ratio vs. 03:00 AM baseline.")
-    last_speed_kph: float = Field(gt=0.0, le=150.0, description="Last observed corridor speed (km/h).")
+    last_delay_ratio: float = Field(gt=0, description="Last observed delay ratio against the Stage B free-flow baseline.")
+    last_speed_kph: float | None = Field(default=None, gt=0, description="Last observed speed (km/h).")
     last_delay_delta: float = Field(default=0.0, description="Recent change in delay ratio.")
     last_tier: int = Field(default=0, ge=0, le=3, description="Congestion tier 0 (Free Flow) to 3 (Severe).")
     hour_beirut: float = Field(ge=0.0, lt=24.0, description="Beirut local hour in [0, 24).")
@@ -62,6 +69,10 @@ class RefreshPredictionRequest(BaseModel):
     hist_p90_delay_ratio: float | None = Field(default=None, description="Historical 90th-percentile delay ratio.")
     hist_change_rate_per_hr: float | None = Field(default=None, description="Historical change rate per hour.")
     hist_support_days: float | None = Field(default=None, description="Number of distinct observed history days.")
+    rain_condition: float = Field(default=0.0, ge=0, le=1)
+    rain_onset: float = Field(default=0.0, ge=0, le=1)
+    weather_age_minutes: float | None = Field(default=None, ge=0)
+    weather_missing: float = Field(default=1.0, ge=0, le=1)
     threshold: float = Field(default=0.5, ge=0.0, le=1.0, description="Decision threshold for POLL_NOW.")
 
 
@@ -69,9 +80,28 @@ class CorridorScheduleItem(RefreshPredictionRequest):
     corridor_id: str
 
 
+class LegScheduleItem(RefreshPredictionRequest):
+    leg_id: str
+
+
 class SchedulePredictionRequest(BaseModel):
     budget_calls: int = Field(ge=1, le=500, description="Maximum number of corridors to poll in this slot.")
-    corridors: list[CorridorScheduleItem] = Field(min_length=1)
+    corridors: list[CorridorScheduleItem] | None = Field(default=None, min_length=1)
+    legs: list[LegScheduleItem] | None = Field(
+        default=None, description="Canonical scheduler input. Omitted legs are treated as uncached."
+    )
+    decision_at: AwareDatetime | None = None
+    last_sentinel_at: AwareDatetime | None = None
+
+    @model_validator(mode="after")
+    def validate_schedule_input(self):
+        if (self.corridors is None) == (self.legs is None):
+            raise ValueError("provide either legs or corridor summaries")
+        if self.last_sentinel_at is not None and (
+            self.decision_at is None or self.last_sentinel_at > self.decision_at
+        ):
+            raise ValueError("last_sentinel_at requires a decision_at at or after it")
+        return self
 
 
 class SpatialInferenceRequest(BaseModel):
@@ -105,27 +135,20 @@ class TrafficInferenceService:
         self.config: dict[str, Any] = json.loads(self.config_path.read_text(encoding="utf-8"))
         self.corridors: list[dict[str, Any]] = self.config["corridors"]
 
-        self.leg_catalog: list[dict[str, Any]] = []
-        for c in self.corridors:
-            for leg in c["legs"]:
-                mid_lat = 0.5 * (float(leg["start_lat"]) + float(leg["end_lat"]))
-                mid_lon = 0.5 * (float(leg["start_lon"]) + float(leg["end_lon"]))
-                sb = float(leg.get("start_bearing", 0.0))
-                hw = norm_highway(leg.get("dominant_highway"))
-                self.leg_catalog.append(
-                    {
-                        "leg_id": str(leg["leg_id"]),
-                        "corridor_id": str(c["corridor_id"]),
-                        "mid_lat": mid_lat,
-                        "mid_lon": mid_lon,
-                        "bearing_deg": sb,
-                        "highway": hw,
-                        "highway_rank": highway_rank(hw),
-                    }
-                )
+        self.leg_catalog = midpoint_catalog(self.config)
+        self.corridor_legs = {
+            c["corridor_id"]: [leg["leg_id"] for leg in c["legs"]] for c in self.corridors
+        }
+        self.leg_lengths = {
+            leg["leg_id"]: float(leg["expected_distance_m"])
+            for c in self.corridors for leg in c["legs"]
+        }
 
         if not self.model_path.exists():
-            raise FileNotFoundError(f"Missing trained model artifact: {self.model_path}")
+            raise FileNotFoundError(
+                f"Missing trained model artifact: {self.model_path}. "
+                "Run python -m traffic_sensing.prepare_demo --help and prepare the demo before startup."
+            )
         self.model_bundle: dict[str, Any] = joblib.load(self.model_path)
         self.estimator = self.model_bundle["estimator"]
         self.model_features: list[str] = list(self.model_bundle["features"])
@@ -135,7 +158,14 @@ class TrafficInferenceService:
             if self.spatial_report_path.exists()
             else {}
         )
-        self.validated_radius_m: float = float(self.spatial_report.get("validated_radius_m", 750.0))
+        self.spatial_evaluation = self.spatial_report.get("api_midpoint_estimator")
+        if self.spatial_evaluation and (
+            self.spatial_evaluation.get("estimator") != API_SPATIAL_ESTIMATOR
+            or self.spatial_evaluation.get("radius_m") != API_SPATIAL_RADIUS_M
+            or self.spatial_report.get("corridors_version") != self.config.get("corridors_version")
+            or self.spatial_report.get("graph_version") != self.config.get("graph_version")
+        ):
+            self.spatial_evaluation = None
 
         self.external_val: dict[str, Any] = (
             json.loads(self.external_val_path.read_text(encoding="utf-8"))
@@ -154,7 +184,7 @@ class TrafficInferenceService:
         row = {
             "age_minutes": float(req.age_minutes),
             "last_delay_ratio": float(req.last_delay_ratio),
-            "last_speed_kph": float(req.last_speed_kph),
+            "last_speed_kph": req.last_speed_kph,
             "last_delay_delta": float(req.last_delay_delta),
             "last_tier": float(req.last_tier),
             "hour_sin": math.sin(angle),
@@ -165,12 +195,16 @@ class TrafficInferenceService:
             "hist_p90_delay_ratio": float("nan") if req.hist_p90_delay_ratio is None else float(req.hist_p90_delay_ratio),
             "hist_change_rate_per_hr": float("nan") if req.hist_change_rate_per_hr is None else float(req.hist_change_rate_per_hr),
             "hist_support_days": float("nan") if req.hist_support_days is None else float(req.hist_support_days),
+            "rain_condition": req.rain_condition,
+            "rain_onset": req.rain_onset,
+            "weather_age_minutes": req.weather_age_minutes,
+            "weather_missing": req.weather_missing,
         }
-        return {col: row.get(col, float("nan")) for col in self.model_features}
+        return {col: float(row[col]) if row.get(col) is not None else float("nan") for col in self.model_features}
 
     def predict_refresh(self, req: RefreshPredictionRequest) -> dict[str, Any]:
         frame = pd.DataFrame([self._build_feature_row(req)], columns=self.model_features)
-        prob = float(np.clip(self.estimator.predict_proba(frame)[0, 1], 0.0, 1.0))
+        prob = float(_predict_pos_prob(self.estimator, frame)[0])
         return {
             "corridor_id": req.corridor_id,
             "refresh_probability": round(prob, 4),
@@ -180,124 +214,115 @@ class TrafficInferenceService:
         }
 
     def predict_schedule(self, req: SchedulePredictionRequest) -> dict[str, Any]:
-        rows = [self._build_feature_row(item) for item in req.corridors]
-        frame = pd.DataFrame(rows, columns=self.model_features)
-        probs = np.clip(self.estimator.predict_proba(frame)[:, 1], 0.0, 1.0)
-        scored = [
-            {
-                "corridor_id": item.corridor_id,
-                "refresh_probability": round(float(p), 4),
-                "age_minutes": item.age_minutes,
-                "last_delay_ratio": item.last_delay_ratio,
+        if req.legs is not None:
+            items = req.legs
+            ids = [item.leg_id for item in items]
+            if any(lid not in self.leg_catalog for lid in ids):
+                raise HTTPException(422, "unknown leg ID")
+            candidates = self.corridor_legs
+            groups = [[lid] for lid in ids]
+        else:
+            items = req.corridors
+            ids = [item.corridor_id for item in items]
+            if any(cid not in self.corridor_legs for cid in ids):
+                raise HTTPException(422, "unknown corridor ID")
+            candidates = {cid: legs for cid, legs in self.corridor_legs.items() if cid in ids}
+            groups = [candidates[cid] for cid in ids]
+        if len(set(ids)) != len(ids):
+            raise HTTPException(422, "duplicate scheduling IDs")
+        frame = pd.DataFrame([self._build_feature_row(item) for item in items], columns=self.model_features)
+        probs = _predict_pos_prob(self.estimator, frame) if items else []
+        leg_probs = {lid: float(prob) for group, prob in zip(groups, probs) for lid in group}
+        ages = {lid: item.age_minutes for group, item in zip(groups, items) for lid in group}
+        decision = pd.Timestamp(req.decision_at) if req.decision_at else pd.Timestamp.now(tz="UTC")
+        due = req.last_sentinel_at is None or sentinel_block(pd.Timestamp(req.last_sentinel_at)) != sentinel_block(decision)
+        order, scores, sentinel = rank_refresh_corridors(
+            candidates, self.leg_lengths, leg_probs, ages, req.budget_calls, due,
+        )
+        summaries = {item.corridor_id: item for item in (req.corridors or [])}
+        scored = []
+        for cid in order:
+            length = sum(self.leg_lengths[lid] for lid in candidates[cid])
+            row = {
+                "corridor_id": cid,
+                "expected_changed_length_m": round(scores[cid], 2),
+                "refresh_probability": round(scores[cid] / length, 4) if length else None,
+                "sentinel": cid == sentinel,
             }
-            for item, p in zip(req.corridors, probs)
-        ]
-        scored.sort(key=lambda r: (-r["refresh_probability"], r["corridor_id"]))
-        k = min(req.budget_calls, len(scored))
+            if cid in summaries:
+                row.update(age_minutes=summaries[cid].age_minutes, last_delay_ratio=summaries[cid].last_delay_ratio)
+            scored.append(row)
         return {
             "budget_calls": req.budget_calls,
             "total_candidates": len(scored),
             "model_candidate": self.model_bundle.get("candidate_id"),
-            "selected_to_poll": scored[:k],
-            "deferred_to_cache": scored[k:],
+            "input_mode": "leg_features" if req.legs is not None else "corridor_summary",
+            "decision_at": decision.isoformat(),
+            "sentinel_selected": sentinel,
+            "last_sentinel_at_if_dispatched": decision.isoformat() if sentinel else req.last_sentinel_at,
+            "selected_to_poll": scored[:req.budget_calls],
+            "deferred_to_cache": scored[req.budget_calls:],
         }
 
     def predict_spatial(self, req: SpatialInferenceRequest) -> dict[str, Any]:
         hw = norm_highway(req.highway)
+        metadata = {
+            "highway": hw,
+            "estimator": API_SPATIAL_ESTIMATOR,
+            "search_radius_m": API_SPATIAL_RADIUS_M,
+        }
+        unknown = {**metadata, "estimated_delay_ratio": None,
+                   "congestion_tier": None, "congestion_label": "Unknown"}
         if hw not in ARTERIAL_HIGHWAYS:
-            return {
-                "status": "UNSUPPORTED_LOCAL_STREET",
-                "highway": hw,
-                "estimated_delay_ratio": None,
-                "congestion_tier": None,
-                "congestion_label": "Unknown",
-                "validated_radius_m": self.validated_radius_m,
-                "warning": (
-                    f"Highway class '{hw}' is outside the monitored arterial/tertiary hierarchy. "
-                    "Local residential streets are never guessed without direct calibration."
-                ),
-            }
+            return {**unknown, "status": "UNSUPPORTED_LOCAL_STREET"}
 
         if req.live_leg_delays is not None:
-            delays_map = {str(k): float(v) for k, v in req.live_leg_delays.items()}
+            delays_map = req.live_leg_delays
             snapshot_label = "caller_override"
         elif self.snapshots:
             idx = -1 if req.snapshot_index is None else req.snapshot_index
             if idx < -len(self.snapshots) or idx >= len(self.snapshots):
-                raise HTTPException(status_code=400, detail=f"snapshot_index {idx} out of range [0, {len(self.snapshots) - 1}]")
+                raise HTTPException(400, f"snapshot_index {idx} out of range")
             snap = self.snapshots[idx]
-            delays_map = {
-                str(lid): float(rec["delay_ratio"])
-                for lid, rec in snap.get("legs", {}).items()
-                if rec.get("delay_ratio") is not None
-            }
+            delays_map = {}
+            for lid, rec in snap.get("legs", {}).items():
+                if lid not in self.leg_catalog or rec.get("detour_flag"):
+                    continue
+                ratio = rec.get("static_delay_ratio")
+                if ratio is None and rec.get("duration_sec") is not None:
+                    baseline = self.leg_catalog[lid]["expected_free_flow_sec"]
+                    ratio = min(6.0, max(0.5, rec["duration_sec"] / baseline))
+                if ratio is not None:
+                    delays_map[lid] = ratio
             snapshot_label = str(snap.get("beirut_label", snap.get("snapshot_id", "unknown")))
         else:
-            raise HTTPException(status_code=503, detail="No snapshot delay data loaded and no live_leg_delays provided.")
+            raise HTTPException(503, "No snapshot delay data loaded and no live_leg_delays provided")
 
-        req_rank = highway_rank(hw)
-        candidates: list[tuple[float, float, dict[str, Any], float]] = []
-        nearest_m = float("inf")
-        for leg in self.leg_catalog:
-            d = float(haversine_m((req.lon, req.lat), (leg["mid_lon"], leg["mid_lat"])))
-            if d < nearest_m:
-                nearest_m = d
-            if d <= self.validated_radius_m and leg["leg_id"] in delays_map:
-                align = (
-                    math.cos(math.radians(req.bearing_deg - leg["bearing_deg"]))
-                    if req.bearing_deg is not None
-                    else 1.0
-                )
-                same_cls = 1.0 if abs(req_rank - leg["highway_rank"]) <= 1.0 else 0.0
-                w = kernel_weight(d, align, same_cls, length_scale_m=600.0, use_abs_bearing=True)
-                candidates.append((w, d, leg, delays_map[leg["leg_id"]]))
+        candidates = rank_midpoint_probes((req.lon, req.lat), hw, req.bearing_deg, self.leg_catalog)
+        if not candidates:
+            return {**unknown, "status": "OUTSIDE_SEARCH_RADIUS"}
+        est_ratio, probes = estimate_midpoint_delay(candidates, delays_map)
+        if est_ratio is None:
+            return {**unknown, "status": "NO_USABLE_PROBES"}
 
-        if nearest_m > self.validated_radius_m or not candidates:
-            return {
-                "status": "OUTSIDE_VALIDATED_RADIUS",
-                "highway": hw,
-                "nearest_probe_m": round(nearest_m, 1) if math.isfinite(nearest_m) else None,
-                "validated_radius_m": self.validated_radius_m,
-                "estimated_delay_ratio": None,
-                "congestion_tier": None,
-                "congestion_label": "Unknown",
-                "warning": (
-                    f"Query location is {round(nearest_m, 1)} m from the nearest monitored leg, "
-                    f"exceeding the Stage C validated inference radius of {self.validated_radius_m:.0f} m."
-                ),
-            }
-
-        candidates.sort(key=lambda item: (-item[0], item[1]))
-        top_k = candidates[:3]
-        w_sum = sum(item[0] for item in top_k)
-        est_ratio = sum(item[0] * item[3] for item in top_k) / max(1e-12, w_sum)
         tier = classify_tier(est_ratio)
-        bm = self.spatial_report.get("best_model_metrics", {})
-
+        weight_sum = sum(w for w, _, _, _ in probes)
         return {
+            **metadata,
             "status": "INFERRED",
-            "highway": hw,
             "snapshot": snapshot_label,
-            "nearest_probe_m": round(min(item[1] for item in top_k), 1),
-            "validated_radius_m": self.validated_radius_m,
+            "nearest_probe_m": round(min(d for _, d, _, _ in probes), 1),
             "estimated_delay_ratio": round(est_ratio, 3),
             "congestion_tier": tier,
             "congestion_label": TIER_NAMES[tier],
-            "validation_benchmark": {
-                "model": self.spatial_report.get("best_model", "graph_idw"),
-                "lso_delay_ratio_mae": bm.get("delay_ratio_mae"),
-                "lso_speed_mae_kph": bm.get("speed_mae_kph"),
-                "lso_tier_within1_acc": bm.get("tier_within1_acc"),
-            },
+            "validation_benchmark": self.spatial_evaluation,
             "contributing_legs": [
                 {
-                    "leg_id": leg["leg_id"],
-                    "corridor_id": leg["corridor_id"],
-                    "distance_m": round(d, 1),
-                    "weight": round(w / w_sum, 4),
+                    "leg_id": lid, "corridor_id": self.leg_catalog[lid]["corridor_id"],
+                    "distance_m": round(d, 1), "weight": round(w / weight_sum, 4),
                     "observed_delay_ratio": round(val, 3),
                 }
-                for w, d, leg, val in top_k
+                for w, d, lid, val in probes
             ],
         }
 
@@ -343,7 +368,7 @@ def health() -> dict[str, Any]:
         "corridor_count": len(svc.corridors),
         "leg_count": len(svc.leg_catalog),
         "snapshots_loaded": len(svc.snapshots),
-        "validated_radius_m": svc.validated_radius_m,
+        "spatial_search_radius_m": API_SPATIAL_RADIUS_M,
         "map_mounted": DEFAULT_MAP_DIR.exists() and (DEFAULT_MAP_DIR / "index.html").exists(),
     }
 
@@ -364,10 +389,9 @@ def model_info() -> dict[str, Any]:
             "val_metrics": svc.model_bundle.get("val_metrics"),
         },
         "stage_c_spatial": {
-            "best_model": svc.spatial_report.get("best_model"),
-            "validated_radius_m": svc.validated_radius_m,
-            "best_model_metrics": svc.spatial_report.get("best_model_metrics"),
-            "network_extension": svc.spatial_report.get("network_extension"),
+            "deployed_estimator": API_SPATIAL_ESTIMATOR,
+            "search_radius_m": API_SPATIAL_RADIUS_M,
+            "deployed_estimator_benchmark": svc.spatial_evaluation,
         },
         "external_validation_google_vs_mapbox": svc.external_val,
     }
@@ -409,6 +433,21 @@ def predict_schedule(req: SchedulePredictionRequest) -> dict[str, Any]:
 @app.post("/predict/spatial")
 def predict_spatial(req: SpatialInferenceRequest) -> dict[str, Any]:
     return get_service().predict_spatial(req)
+
+
+@app.exception_handler(RequestValidationError)
+async def handle_request_validation(request: Request, exc: RequestValidationError) -> JSONResponse:
+    if request.scope.get("endpoint") in (predict_refresh, predict_schedule):
+        errors = []
+        for error in exc.errors():
+            value = error.get("input")
+            # A JSON number such as 1e999 can overflow before Pydantic sees it.
+            # Represent the rejected value as text so FastAPI can serialize its 422.
+            if isinstance(value, float) and not math.isfinite(value):
+                error = {**error, "input": str(value)}
+            errors.append(error)
+        exc = RequestValidationError(errors)
+    return await request_validation_exception_handler(request, exc)
 
 
 if DEFAULT_MAP_DIR.exists() and (DEFAULT_MAP_DIR / "index.html").exists():

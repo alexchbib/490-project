@@ -1,5 +1,7 @@
 # Presentation Handoff Kit — EECE 490 Beirut Traffic Sensing Capstone
 
+> **November 28 archive.** Use the [November 30 report](../docs/project_report.pdf) and [corrected Stage B and C figures](../results/README.md) in the defense. This kit preserves the earlier slide structure and handoff.
+
 **Team:** Alex Chbib, Sarmad Osman, Raymond Masri, Ricardo Ghossoub  
 **Course:** EECE 490 — Fall 2026/27 (American University of Beirut)  
 **Target Deck:** 9 Core Slides (~5 minutes) + 5 Backup Q&A Slides

@@ -1,5 +1,7 @@
 # Slide Deck Blueprint — EECE 490 Beirut Traffic Sensing Capstone
 
+> **November 28 draft.** The [November 30 report](../docs/project_report.pdf) and [verified evidence](../results/README.md) supersede the preliminary Stage B and C figures below.
+
 **Authors:** Alex Chbib, Sarmad Osman, Raymond Masri, Ricardo Ghossoub  
 **Course:** EECE 490 — Fall 2026/27 (American University of Beirut)  
 **Target Length:** 9 Core Slides (~5 minutes total, ~30–35 s per slide) + 5 Q&A Backup Slides  

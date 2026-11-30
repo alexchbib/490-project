@@ -2,6 +2,8 @@
 
 Run all command examples from the repository root. Start with the [main README](../README.md).
 
+The [November 30 report](project_report.pdf) and [benchmark evidence](../results/README.md) describe the current 61-corridor Mapbox experiments and offline demo. The guides below also cover earlier collectors and training workflows.
+
 ## Current workflow
 
 Start with [Run the real-data ML study, steps 1–5](RUN_REAL_ML_STUDY.md) for the complete

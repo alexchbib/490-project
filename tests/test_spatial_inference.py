@@ -5,6 +5,7 @@ import tempfile
 import unittest
 
 import networkx as nx
+import pandas as pd
 from sklearn.model_selection import GroupKFold
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
@@ -13,7 +14,10 @@ from traffic_sensing.corridor_collector import OBS_CSV_FIELDS
 from traffic_sensing.corridor_map_export import export_corridor_map
 from traffic_sensing.corridor_study import load_corridor_dataset
 from traffic_sensing.road_graph import load_road_graph
-from traffic_sensing.spatial_inference import extract_leg_metadata, run_spatial_inference
+from traffic_sensing.spatial_inference import (
+    estimate_midpoint_delay, extract_leg_metadata, fit_calibration_free_flow, midpoint_catalog,
+    prepare_spatial_observations, rank_midpoint_probes, run_spatial_inference, without_held_edges,
+)
 
 
 def _synthetic_city_fixture(root: Path) -> tuple[Path, Path, Path]:
@@ -276,6 +280,38 @@ def _synthetic_city_fixture(root: Path) -> tuple[Path, Path, Path]:
 
 
 class SpatialInferenceTests(unittest.TestCase):
+    def test_holdout_removes_other_spines_on_the_same_directed_edge(self):
+        edges = [{2, 3}, {4}, {1, 2}, {5}]
+        self.assertEqual(without_held_edges([0, 1, 3], [2], edges).tolist(), [1, 3])
+
+    def test_future_and_withheld_outcomes_do_not_fit_preprocessing(self):
+        with tempfile.TemporaryDirectory() as td:
+            config_path, graph_path, data_dir = _synthetic_city_fixture(Path(td))
+            config, observations, _ = load_corridor_dataset(config_path=config_path, data_dir=data_dir)
+            metadata = extract_leg_metadata(config, load_road_graph(graph_path))
+            cutoff = pd.Timestamp("2026-11-24T22:00:00Z")
+            before = prepare_spatial_observations(config, observations, metadata)
+            changed = observations.copy()
+            changed.loc[changed["req_ts"] >= cutoff, "duration_sec"] *= 3
+            after = prepare_spatial_observations(config, changed, metadata)
+            pd.testing.assert_series_equal(before["baseline_ff_sec"], after["baseline_ff_sec"])
+            fitted = fit_calibration_free_flow(before, cutoff)
+            self.assertEqual(fitted, fit_calibration_free_flow(after, cutoff))
+            available_late = before.copy()
+            available_late.loc[available_late["beirut_dt"].dt.hour < 5, "avail_ts"] = cutoff
+            self.assertEqual(fit_calibration_free_flow(available_late, cutoff), {})
+
+            catalog = midpoint_catalog(config)
+            target_id, target = next(iter(catalog.items()))
+            probes = {lid: row for lid, row in catalog.items()
+                      if metadata[lid]["spine_id"] != metadata[target_id]["spine_id"]}
+            ranked = rank_midpoint_probes(target["point"], target["highway"], target["bearing"], probes)
+            snapshot = dict.fromkeys(catalog, 1.5)
+            prediction, _ = estimate_midpoint_delay(ranked, snapshot)
+            self.assertIsNotNone(prediction)
+            snapshot[target_id] = 5.0
+            self.assertEqual(prediction, estimate_midpoint_delay(ranked, snapshot)[0])
+
     def test_spatial_inference_recovers_gradient_and_exports_map(self):
         with tempfile.TemporaryDirectory() as td:
             tmp_path = Path(td)
@@ -300,6 +336,8 @@ class SpatialInferenceTests(unittest.TestCase):
             # On a strong North-South spatial gradient, local graph interpolation beats citywide mean cleanly
             self.assertLess(by_model["graph_idw"]["delay_ratio_mae"], by_model["citywide_mean"]["delay_ratio_mae"])
             self.assertGreater(report["validated_radius_m"], 0)
+            self.assertEqual(report["zero_shot_baseline"], "static_graph_free_flow")
+            self.assertEqual(report["api_midpoint_estimator"]["estimator"], "midpoint_top3")
             vs = report.get("virtual_sensor")
             self.assertIsNotNone(vs)
             vs_by_model = {r["model"]: r for r in vs["models"]}
@@ -321,6 +359,9 @@ class SpatialInferenceTests(unittest.TestCase):
                 spatial_report=out_dir / "report.json",
             )
             self.assertGreater(map_summary["inferred_features"], 0)
+            snapshots = json.loads((map_dir / "snapshots.json").read_text())
+            self.assertEqual(snapshots["spatial_inference"]["estimator"], "graph_neighbor_top3")
+            self.assertNotIn("delay_ratio_mae", snapshots["spatial_inference"])
             unmon = json.loads((map_dir / "unmonitored_roads.geojson").read_text(encoding="utf-8"))
             self.assertIn("infer_leg_ids", unmon)
             near_sec = [f for f in unmon["features"] if f["properties"].get("highway") == "secondary" and "infer_refs" in f["properties"]]

@@ -217,6 +217,25 @@ class CorridorStudyTests(unittest.TestCase):
                 else:
                     self.assertEqual(peak_calls, fixed_peak_calls)
 
+    def test_cache_query_has_only_valid_returns_available_one_minute_after_dispatch(self):
+        at = pd.Timestamp("2026-11-29T10:00:00Z")
+        rows = []
+        for slot, (lag, reject) in enumerate([(61, False), (0, True), (60, False)]):
+            req = at + pd.Timedelta(minutes=30 * slot)
+            rows.append(dict(snapshot_id=str(slot), corridor_id="c", leg_id="l", req_ts=req,
+                             avail_ts=req + pd.Timedelta(seconds=lag), detour_flag=reject,
+                             duration_sec=100, delay_ratio=1, tier=0))
+        config = {"corridors": [{"corridor_id": "c", "legs": [
+            {"leg_id": "l", "edge_ids": [1], "expected_distance_m": 100}]}]}
+        seen = []
+        def observe(policy, budget, sid, query_at, cache):
+            seen.append([obs["snapshot_id"] for obs in cache.values()])
+            self.assertTrue(all(obs["avail_ts"] <= query_at for obs in cache.values()))
+        result, _ = replay_corridor_policies(config, pd.DataFrame(rows), [], {"estimator": None, "features": []},
+            at, budget_fractions=(1.,), policies=("optimized_fixed",), cache_observer=observe)
+        self.assertEqual(seen, [[], ["0"], ["2"]])
+        self.assertEqual(result[0]["actual_api_calls"], 3)
+
     def test_historical_policy_uses_only_available_training_history(self):
         records = []
         for day in (23, 24):

@@ -176,6 +176,18 @@ class ApiServerTests(unittest.TestCase):
         self.assertIsNone(inf["validation_benchmark"])
         _, missing = _http_json(f"{self.base_url}/predict/spatial", {**query, "live_leg_delays": {}})
         self.assertEqual(missing["status"], "NO_USABLE_PROBES")
+        _, stale = _http_json(f"{self.base_url}/predict/spatial", {
+            **query, "live_leg_delays": {leg_id: 1.7}, "leg_ages_minutes": {leg_id: 61},
+        })
+        self.assertEqual(stale["status"], "NO_USABLE_PROBES")
+        _, fresh = _http_json(f"{self.base_url}/predict/spatial", {
+            **query, "live_leg_delays": {leg_id: 1.7}, "leg_ages_minutes": {leg_id: 60},
+        })
+        self.assertEqual(fresh["estimated_delay_ratio"], 1.7)
+        _, unclassified = _http_json(f"{self.base_url}/predict/spatial", {
+            "lat": lat, "lon": lon, "live_leg_delays": {leg_id: 1.7},
+        })
+        self.assertEqual(unclassified["status"], "UNSUPPORTED_LOCAL_STREET")
 
         st2, far = _http_json(
             f"{self.base_url}/predict/spatial",
@@ -199,6 +211,12 @@ class ApiServerTests(unittest.TestCase):
             self.assertEqual(resp.status, 200)
             html = resp.read().decode("utf-8")
         self.assertIn("Greater Beirut Corridors", html)
+
+    def test_spatial_rejects_nonfinite_coordinates(self):
+        with self.assertRaises(HTTPError) as caught:
+            _http_json(f"{self.base_url}/predict/spatial", {"lat": float("inf"), "lon": 35.5})
+        self.assertEqual(caught.exception.code, 422)
+        caught.exception.close()
 
 
 if __name__ == "__main__":

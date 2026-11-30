@@ -1,0 +1,109 @@
+{
+  "input_revision": "47e2aff6063b3d39de8fa21381a0cc8449d371c4",
+  "graph_version": "road-graph-d1cc397e0fd2d66355636eef9ff1abcc9506de92425c70382da7b04f3af53cdf",
+  "corridors_version": "beirut-corridors-v1-dbc5b29f58d6",
+  "holdouts": [
+    {
+      "held_spines": [
+        "c01_north_coastal",
+        "c09_inland_south",
+        "g02_art",
+        "g10_art",
+        "g18_art",
+        "g34_tert"
+      ],
+      "source_corridors": [
+        "c04_corniche_seaside_southbound",
+        "c04_corniche_seaside_northbound",
+        "g32_tert_westbound",
+        "g36_tert_southbound"
+      ],
+      "excluded_corridors": {
+        "c01_north_coastal_inbound": "target_spine",
+        "c01_north_coastal_outbound": "target_spine",
+        "c02_south_airport_inbound": "at_least_50m_inside_25m_buffer",
+        "c02_south_airport_outbound": "at_least_50m_inside_25m_buffer",
+        "c03_ring_hamra_westbound": "at_least_50m_inside_25m_buffer",
+        "c03_ring_hamra_eastbound": "shared_directed_edge",
+        "c05_damascus_rd_eastbound": "shared_directed_edge",
+        "c05_damascus_rd_westbound": "shared_directed_edge",
+        "c06_achrafieh_eastbound": "shared_directed_edge",
+        "c06_achrafieh_westbound": "at_least_50m_inside_25m_buffer",
+        "c07_mkalles_southbound": "shared_directed_edge",
+        "c07_mkalles_northbound": "shared_undirected_node_pair",
+        "c08_mazraa_eastbound": "at_least_50m_inside_25m_buffer",
+        "c08_mazraa_westbound": "at_least_50m_inside_25m_buffer",
+        "c09_inland_south_southbound": "target_spine",
+        "c09_inland_south_northbound": "target_spine",
+        "c10_inland_northeast_inbound": "shared_directed_edge",
+        "c10_inland_northeast_outbound": "shared_directed_edge",
+        "c11_emile_lahoud_southbound": "shared_directed_edge",
+        "c11_emile_lahoud_northbound": "shared_directed_edge",
+        "c12_metn_express_eastbound": "shared_undirected_node_pair",
+        "c12_metn_express_westbound": "shared_directed_edge",
+        "c13_hadi_nasrallah_southbound": "shared_directed_edge",
+        "c13_hadi_nasrallah_northbound": "shared_undirected_node_pair",
+        "c14_verdun_badaro_eastbound": "at_least_50m_inside_25m_buffer",
+        "c14_verdun_badaro_westbound": "shared_directed_edge",
+        "c15_sea_rd_bikfaya_outbound": "shared_directed_edge",
+        "c15_sea_rd_bikfaya_inbound": "shared_directed_edge",
+        "g01_art_northbound": "shared_directed_edge",
+        "g02_art_southbound": "target_spine",
+        "g03_art_southbound": "shared_directed_edge",
+        "g04_art_northbound": "shared_directed_edge",
+        "g05_art_southbound": "shared_directed_edge",
+        "g06_art_eastbound": "at_least_50m_inside_25m_buffer",
+        "g07_art_westbound": "at_least_50m_inside_25m_buffer",
+        "g08_art_westbound": "shared_directed_edge",
+        "g09_art_northbound": "at_least_50m_inside_25m_buffer",
+        "g10_art_eastbound": "target_spine",
+        "g11_art_southbound": "at_least_50m_inside_25m_buffer",
+        "g12_art_westbound": "shared_undirected_node_pair",
+        "g13_art_northbound": "shared_directed_edge",
+        "g14_art_westbound": "shared_undirected_node_pair",
+        "g15_art_eastbound": "shared_directed_edge",
+        "g16_art_southbound": "shared_directed_edge",
+        "g17_art_westbound": "shared_directed_edge",
+        "g18_art_northbound": "target_spine",
+        "g19_art_westbound": "shared_undirected_node_pair",
+        "g22_art_northbound": "shared_directed_edge",
+        "g23_art_eastbound": "shared_directed_edge",
+        "g24_art_southbound": "shared_directed_edge",
+        "g30_tert_northbound": "shared_directed_edge",
+        "g33_tert_westbound": "shared_directed_edge",
+        "g34_tert_southbound": "target_spine",
+        "g37_tert_westbound": "shared_directed_edge",
+        "g38_tert_northbound": "at_least_50m_inside_25m_buffer",
+        "g39_tert_northbound": "shared_undirected_node_pair",
+        "g41_tert_southbound": "shared_directed_edge"
+      },
+      "model": "random_forest__core",
+      "selection": "Simplest eligible candidate within max(0.002, val_daily_se=0.00200) of best val Brier",
+      "source_legs": 27,
+      "split": {
+        "mode": "auto_local_days",
+        "total_local_dates": 7,
+        "train_dates": [
+          "2026-11-24",
+          "2026-11-25",
+          "2026-11-26",
+          "2026-11-27"
+        ],
+        "val_dates": [
+          "2026-11-28"
+        ],
+        "test_dates": [
+          "2026-11-29",
+          "2026-11-30"
+        ]
+      },
+      "test_sweeps": 37,
+      "full_calls": {
+        "2026-11-29": 104,
+        "2026-11-30": 44
+      }
+    }
+  ],
+  "query_delay_minutes": 1,
+  "maximum_observation_age_minutes": 60
+}

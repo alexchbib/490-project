@@ -185,7 +185,7 @@ def _build_html_page(has_local_vendor: bool) -> str:
 <head>
 <meta charset="utf-8" />
 <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-<title>Greater Beirut Directed Corridors — Live & Historical Monitor</title>
+<title>Greater Beirut Directed Corridors — Archived Traffic Observations</title>
 {css_tag}
 <style>
   html, body, #map {{ margin: 0; padding: 0; width: 100%; height: 100%; background: #0f172a; font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif; color: #f8fafc; }}
@@ -241,7 +241,7 @@ def _build_html_page(has_local_vendor: bool) -> str:
   <select id="corridor-filter"><option value="ALL">All Directed Corridors</option></select>
   <div class="stats-grid">
     <div class="stat-box"><div class="stat-label">Mean Speed</div><div class="stat-val" id="st-speed">--</div></div>
-    <div class="stat-box"><div class="stat-label">Mean Live Probe</div><div class="stat-val" id="st-probe">--</div></div>
+    <div class="stat-box"><div class="stat-label">Known congestion annotations</div><div class="stat-val" id="st-probe">--</div></div>
     <div class="stat-box"><div class="stat-label">Beirut Weather</div><div class="stat-val" id="st-weather">--</div></div>
     <div class="stat-box"><div class="stat-label">Detours Flagged</div><div class="stat-val" id="st-detour">--</div></div>
   </div>
@@ -294,8 +294,8 @@ function computeInferredState(f, snap) {{
   for (const [legIdx, w] of f.properties.infer_refs) {{
     const lid = legIds[legIdx];
     const rec = lid ? snap.legs[lid] : null;
-    if (rec && !rec.detour_flag && rec.delay_ratio != null) {{
-      num += w * rec.delay_ratio;
+    if (rec && !rec.detour_flag && Number.isFinite(rec.static_delay_ratio) && rec.static_delay_ratio > 0) {{
+      num += w * rec.static_delay_ratio;
       den += w;
     }}
   }}
@@ -356,7 +356,7 @@ function renderBaselineNote(summary, si) {{
     text = `Baseline: ${{summary.overnight_03am_legs}} overnight 03:00 AM legs, ${{summary.osm_fallback_legs}} OSM speed-limit fallback legs.`;
   }}
   if (si && si.radius_m > 0 && si.inferred_features > 0) {{
-    text += ` Graph-neighbor interpolation is available for up to ${{si.inferred_features}} nearby road features (${{Math.round(si.radius_m)}} m search radius).`;
+    text += ` Observed colors use retrospective baselines. Dashed estimates use static graph free flow with up to three graph neighbors (${{Math.round(si.radius_m)}} m search radius).`;
   }}
   el.innerHTML = text;
 }}
@@ -392,10 +392,10 @@ function renderSnapshot(idx) {{
         : rec
         ? `<b>${{p.corridor_id}}</b> (Leg ${{p.leg_index}})<br>` +
           `Highway: ${{p.dominant_highway}}<br>` +
-          `Live Duration: <b>${{rec.duration_sec}}s</b> (Baseline: ${{rec.baseline_ff_sec}}s, ${{rec.baseline_source}})<br>` +
+          `Recorded duration: <b>${{rec.duration_sec}}s</b> (Baseline: ${{rec.baseline_ff_sec}}s, ${{rec.baseline_source}})<br>` +
           `Delay Ratio: <b>${{rec.delay_ratio}}x</b> | Speed: <b>${{rec.live_speed_kph}} km/h</b><br>` +
           `Distance: ${{rec.distance_m}}m (Exp: ${{p.expected_distance_m}}m)<br>` +
-          `Live Probe: ${{rec.live_probe_pct != null ? Math.round(rec.live_probe_pct * 100) + "%" : "n/a"}} | Detour: ${{rec.detour_flag}}`
+          `Known congestion annotations: ${{rec.live_probe_pct != null ? Math.round(rec.live_probe_pct * 100) + "%" : "n/a"}}`
         : `<b>${{p.corridor_id}}</b><br>No observation in this snapshot.`;
       layer.bindPopup(body);
       layer.bindTooltip(`${{p.corridor_id}} | ${{rec && !rec.detour_flag ? rec.live_speed_kph + " km/h (" + rec.delay_ratio + "x)" : "Unknown"}}`);
@@ -505,7 +505,8 @@ def export_corridor_map(
     report_radius = 750.0
     if spatial_report is not None and Path(spatial_report).exists():
         rep = json.loads(Path(spatial_report).read_text(encoding="utf-8"))
-        if rep.get("zero_shot_baseline") == "static_graph_free_flow":
+        if (rep.get("zero_shot_baseline") == "static_graph_free_flow"
+                and all(rep.get(key) == config[key] for key in ("corridors_version", "graph_version"))):
             report_radius = float(rep["network_extension"]["effective_radius_m"])
 
     effective_radius = report_radius if spatial_radius_m is None else float(spatial_radius_m)
@@ -635,6 +636,7 @@ def export_corridor_map(
         json.dumps(
             {
                 "corridors_version": config["corridors_version"],
+                "graph_version": config["graph_version"],
                 "baseline_summary": baseline_summary,
                 "spatial_inference": spatial_meta,
                 "snapshots": snapshots_list,

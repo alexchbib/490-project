@@ -17,7 +17,7 @@ from pathlib import Path
 from typing import Any
 
 from fastapi import FastAPI, HTTPException, Query, Request
-from fastapi.exception_handlers import request_validation_exception_handler
+from fastapi.encoders import jsonable_encoder
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse, RedirectResponse
 from fastapi.staticfiles import StaticFiles
@@ -107,10 +107,11 @@ class SchedulePredictionRequest(BaseModel):
 class SpatialInferenceRequest(BaseModel):
     lat: float = Field(ge=-90.0, le=90.0)
     lon: float = Field(ge=-180.0, le=180.0)
-    highway: str = Field(default="secondary", description="OSM road class (e.g., motorway, primary, secondary).")
+    highway: str = Field(default="unclassified", description="OSM road class (e.g., motorway, primary, secondary).")
     bearing_deg: float | None = Field(default=None, ge=0.0, lt=360.0, description="Optional road heading in degrees.")
     snapshot_index: int | None = Field(default=None, description="Optional snapshot index in snapshots.json (-1 = latest).")
-    live_leg_delays: dict[str, float] | None = Field(default=None, description="Optional override map of leg_id -> delay_ratio.")
+    live_leg_delays: dict[str, float] | None = Field(default=None, description="Caller-supplied ratios in static graph free-flow units.")
+    leg_ages_minutes: dict[str, float] | None = Field(default=None, description="With caller ratios, omit probes older than 60 minutes or without a valid age.")
 
 
 class TrafficInferenceService:
@@ -150,6 +151,7 @@ class TrafficInferenceService:
                 "Run python -m traffic_sensing.prepare_demo --help and prepare the demo before startup."
             )
         self.model_bundle: dict[str, Any] = joblib.load(self.model_path)
+        self._check_versions(self.model_bundle, self.model_path)
         self.estimator = self.model_bundle["estimator"]
         self.model_features: list[str] = list(self.model_bundle["features"])
 
@@ -177,7 +179,13 @@ class TrafficInferenceService:
         snap_file = self.map_dir / "snapshots.json"
         if snap_file.exists():
             snap_payload = json.loads(snap_file.read_text(encoding="utf-8"))
+            self._check_versions(snap_payload, snap_file)
             self.snapshots = list(snap_payload.get("snapshots", []))
+
+    def _check_versions(self, artifact, path):
+        for key in ("corridors_version", "graph_version"):
+            if key in artifact and artifact[key] != self.config[key]:
+                raise ValueError(f"Incompatible {key} in {path}. Regenerate the demo artifacts.")
 
     def _build_feature_row(self, req: RefreshPredictionRequest) -> dict[str, float]:
         angle = 2.0 * math.pi * float(req.hour_beirut) / 24.0
@@ -279,6 +287,11 @@ class TrafficInferenceService:
         if req.live_leg_delays is not None:
             delays_map = req.live_leg_delays
             snapshot_label = "caller_override"
+            freshness = "caller_age_unspecified"
+            if req.leg_ages_minutes is not None:
+                delays_map = {lid: value for lid, value in delays_map.items()
+                              if 0 <= req.leg_ages_minutes.get(lid, math.inf) <= 60}
+                freshness = "caller_age_at_most_60_minutes"
         elif self.snapshots:
             idx = -1 if req.snapshot_index is None else req.snapshot_index
             if idx < -len(self.snapshots) or idx >= len(self.snapshots):
@@ -289,12 +302,14 @@ class TrafficInferenceService:
                 if lid not in self.leg_catalog or rec.get("detour_flag"):
                     continue
                 ratio = rec.get("static_delay_ratio")
-                if ratio is None and rec.get("duration_sec") is not None:
+                duration = rec.get("duration_sec")
+                if ratio is None and isinstance(duration, (int, float)) and math.isfinite(duration) and duration > 0:
                     baseline = self.leg_catalog[lid]["expected_free_flow_sec"]
-                    ratio = min(6.0, max(0.5, rec["duration_sec"] / baseline))
-                if ratio is not None:
+                    ratio = min(6.0, max(0.5, duration / baseline))
+                if isinstance(ratio, (int, float)):
                     delays_map[lid] = ratio
             snapshot_label = str(snap.get("beirut_label", snap.get("snapshot_id", "unknown")))
+            freshness = "archived_snapshot"
         else:
             raise HTTPException(503, "No snapshot delay data loaded and no live_leg_delays provided")
 
@@ -311,6 +326,7 @@ class TrafficInferenceService:
             **metadata,
             "status": "INFERRED",
             "snapshot": snapshot_label,
+            "freshness": freshness,
             "nearest_probe_m": round(min(d for _, d, _, _ in probes), 1),
             "estimated_delay_ratio": round(est_ratio, 3),
             "congestion_tier": tier,
@@ -437,17 +453,11 @@ def predict_spatial(req: SpatialInferenceRequest) -> dict[str, Any]:
 
 @app.exception_handler(RequestValidationError)
 async def handle_request_validation(request: Request, exc: RequestValidationError) -> JSONResponse:
-    if request.scope.get("endpoint") in (predict_refresh, predict_schedule):
-        errors = []
-        for error in exc.errors():
-            value = error.get("input")
-            # A JSON number such as 1e999 can overflow before Pydantic sees it.
-            # Represent the rejected value as text so FastAPI can serialize its 422.
-            if isinstance(value, float) and not math.isfinite(value):
-                error = {**error, "input": str(value)}
-            errors.append(error)
-        exc = RequestValidationError(errors)
-    return await request_validation_exception_handler(request, exc)
+    # Overflowed numbers can also occur inside nested validation-error inputs.
+    errors = jsonable_encoder(exc.errors(), custom_encoder={
+        float: lambda value: value if math.isfinite(value) else str(value)
+    })
+    return JSONResponse(status_code=422, content={"detail": errors})
 
 
 if DEFAULT_MAP_DIR.exists() and (DEFAULT_MAP_DIR / "index.html").exists():

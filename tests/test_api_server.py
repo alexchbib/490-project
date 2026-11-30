@@ -1,13 +1,18 @@
 import json
+import os
+from pathlib import Path
 import socket
-import threading
+import subprocess
+import sys
+import tempfile
 import time
 import unittest
+from urllib.error import HTTPError
 import urllib.request
 
-import uvicorn
-
-from traffic_sensing.api import app
+import joblib
+import pandas as pd
+from sklearn.dummy import DummyClassifier
 
 
 def _free_port() -> int:
@@ -29,10 +34,24 @@ class ApiServerTests(unittest.TestCase):
     def setUpClass(cls) -> None:
         cls.port = _free_port()
         cls.base_url = f"http://127.0.0.1:{cls.port}"
-        config = uvicorn.Config(app, host="127.0.0.1", port=cls.port, log_level="warning")
-        cls.server = uvicorn.Server(config)
-        cls.thread = threading.Thread(target=cls.server.run, daemon=True)
-        cls.thread.start()
+        directory = tempfile.TemporaryDirectory()
+        cls.addClassCleanup(directory.cleanup)
+        root = Path(directory.name)
+        frame = pd.DataFrame({"age_minutes": [0.0, 1.0]})
+        estimator = DummyClassifier(strategy="prior").fit(frame, [0, 1])
+        joblib.dump({"estimator": estimator, "features": ["age_minutes"], "candidate_id": "test_prior"},
+                    root / "model.joblib")
+        (root / "index.html").write_text("Greater Beirut Corridors", encoding="utf-8")
+        (root / "legacy_report.json").write_text(json.dumps({
+            "best_model": "spatial_gbdt", "best_model_metrics": {"delay_ratio_mae": 0.1},
+        }), encoding="utf-8")
+        cls.server = subprocess.Popen(
+            [sys.executable, "-m", "uvicorn", "traffic_sensing.api:app",
+             "--host", "127.0.0.1", "--port", str(cls.port), "--log-level", "warning"],
+            env={**os.environ, "MODEL_PATH": str(root / "model.joblib"), "MAP_DIR": str(root),
+                 "SPATIAL_REPORT_PATH": str(root / "legacy_report.json")},
+        )
+        cls.addClassCleanup(cls.stop_server)
         deadline = time.time() + 10.0
         while time.time() < deadline:
             try:
@@ -44,9 +63,9 @@ class ApiServerTests(unittest.TestCase):
         raise RuntimeError("Uvicorn test server failed to start within 10s")
 
     @classmethod
-    def tearDownClass(cls) -> None:
-        cls.server.should_exit = True
-        cls.thread.join(timeout=5)
+    def stop_server(cls) -> None:
+        cls.server.terminate()
+        cls.server.wait(timeout=5)
 
     def test_health_and_model_info(self) -> None:
         status, h = _http_json(f"{self.base_url}/health")
@@ -57,8 +76,9 @@ class ApiServerTests(unittest.TestCase):
 
         st2, info = _http_json(f"{self.base_url}/model/info")
         self.assertEqual(st2, 200)
-        self.assertEqual(info["stage_b_model"]["candidate_id"], "hist_gbdt__history")
-        self.assertEqual(info["stage_c_spatial"]["validated_radius_m"], 750.0)
+        self.assertEqual(info["stage_b_model"]["candidate_id"], "test_prior")
+        self.assertEqual(info["stage_c_spatial"]["search_radius_m"], 750.0)
+        self.assertIsNone(info["stage_c_spatial"]["deployed_estimator_benchmark"])
 
     def test_corridors_filter(self) -> None:
         status, payload = _http_json(f"{self.base_url}/corridors?stratum=backbone_v1")
@@ -98,29 +118,71 @@ class ApiServerTests(unittest.TestCase):
         self.assertEqual(st2, 200)
         self.assertEqual(len(sched["selected_to_poll"]), 2)
         self.assertEqual(len(sched["deferred_to_cache"]), 1)
-        self.assertGreaterEqual(
-            sched["selected_to_poll"][0]["refresh_probability"],
-            sched["selected_to_poll"][1]["refresh_probability"],
-        )
+        self.assertTrue(sched["selected_to_poll"][0]["sentinel"])
+        st3, next_slot = _http_json(f"{self.base_url}/predict/schedule", {
+            **sched_req, "decision_at": sched["decision_at"],
+            "last_sentinel_at": sched["last_sentinel_at_if_dispatched"],
+        })
+        self.assertEqual(st3, 200)
+        self.assertIsNone(next_slot["sentinel_selected"])
+        self.assertGreaterEqual(next_slot["selected_to_poll"][0]["expected_changed_length_m"],
+                                next_slot["selected_to_poll"][1]["expected_changed_length_m"])
+        _, cold_cache = _http_json(f"{self.base_url}/predict/schedule", {"budget_calls": 5, "legs": []})
+        self.assertEqual(cold_cache["total_candidates"], 61)
+        self.assertEqual(cold_cache["input_mode"], "leg_features")
+        self.assertEqual(len(cold_cache["selected_to_poll"]), 5)
+
+    def test_schedule_rejects_non_finite_age_before_selecting_sentinel(self) -> None:
+        url = f"{self.base_url}/predict/schedule"
+        features = {"last_delay_ratio": 1.5, "last_speed_kph": 25.0, "hour_beirut": 8.5}
+        older = {**features, "corridor_id": "c01_north_coastal_inbound", "age_minutes": 100}
+        newer = {**features, "corridor_id": "c03_ring_hamra_westbound", "age_minutes": 5}
+        valid = {"budget_calls": 1, "corridors": [older, newer]}
+        _, selection = _http_json(url, valid)
+        self.assertEqual(selection["sentinel_selected"], older["corridor_id"])
+
+        inputs = {
+            "corridors": [older, newer],
+            "legs": [{**features, "leg_id": "c03_ring_hamra_westbound__L00", "age_minutes": 5}],
+        }
+        for input_mode, rows in inputs.items():
+            for value in ('"Infinity"', '"NaN"', "1e999"):
+                with self.subTest(input_mode=input_mode, value=value):
+                    payload = {"budget_calls": 1, input_mode: [*rows[:-1], {**rows[-1], "age_minutes": "VALUE"}]}
+                    data = json.dumps(payload).replace('"VALUE"', value).encode()
+                    request = urllib.request.Request(url, data=data, headers={"Content-Type": "application/json"})
+                    with self.assertRaises(HTTPError) as caught:
+                        urllib.request.urlopen(request, timeout=5)
+                    with caught.exception as response:
+                        self.assertEqual(response.code, 422)
+                        detail = json.load(response)["detail"]
+                    self.assertTrue(any(error["loc"] == ["body", input_mode, len(rows) - 1, "age_minutes"]
+                                        for error in detail))
 
     def test_predict_spatial_guardrails(self) -> None:
-        # 1. Central Beirut arterial within 750m -> INFERRED
+        from traffic_sensing.api import DEFAULT_CORRIDORS_CONFIG, midpoint_catalog
+
+        config = json.loads(DEFAULT_CORRIDORS_CONFIG.read_text())
+        leg_id, probe = next(iter(midpoint_catalog(config).items()))
+        lon, lat = probe["point"]
+        query = {"lat": lat, "lon": lon, "highway": probe["highway"]}
         st1, inf = _http_json(
-            f"{self.base_url}/predict/spatial",
-            {"lat": 33.895, "lon": 35.505, "highway": "primary"},
+            f"{self.base_url}/predict/spatial", {**query, "live_leg_delays": {leg_id: 1.7}},
         )
         self.assertEqual(st1, 200)
         self.assertEqual(inf["status"], "INFERRED")
-        self.assertIsNotNone(inf["estimated_delay_ratio"])
-        self.assertLessEqual(inf["nearest_probe_m"], 750.0)
+        self.assertEqual(inf["estimated_delay_ratio"], 1.7)
+        self.assertEqual(inf["estimator"], "midpoint_top3")
+        self.assertIsNone(inf["validation_benchmark"])
+        _, missing = _http_json(f"{self.base_url}/predict/spatial", {**query, "live_leg_delays": {}})
+        self.assertEqual(missing["status"], "NO_USABLE_PROBES")
 
-        # 2. Far point outside validated 750m radius -> OUTSIDE_VALIDATED_RADIUS
         st2, far = _http_json(
             f"{self.base_url}/predict/spatial",
-            {"lat": 33.70, "lon": 35.70, "highway": "primary"},
+            {"lat": 33.70, "lon": 35.70, "highway": "primary", "live_leg_delays": {}},
         )
         self.assertEqual(st2, 200)
-        self.assertEqual(far["status"], "OUTSIDE_VALIDATED_RADIUS")
+        self.assertEqual(far["status"], "OUTSIDE_SEARCH_RADIUS")
         self.assertIsNone(far["estimated_delay_ratio"])
 
         # 3. Residential street -> UNSUPPORTED_LOCAL_STREET

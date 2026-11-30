@@ -862,6 +862,35 @@ def _daily_quotas(snap_times, corridor_count, fraction, peak_weighted):
     return quotas, daily_budgets
 
 
+def sentinel_block(at: pd.Timestamp) -> int:
+    return int(at.timestamp() // (3 * 3600))
+
+
+def rank_refresh_corridors(
+    corridor_legs: dict[str, list[str]],
+    leg_length_m: dict[str, float],
+    leg_probabilities: dict[str, float],
+    leg_ages: dict[str, float],
+    budget: int,
+    sentinel_due: bool,
+) -> tuple[list[str], dict[str, float], str | None]:
+    """Order candidates by expected changed length and optionally reserve the first call."""
+    scores = {
+        cid: sum(leg_length_m[lid] * leg_probabilities.get(lid, 1.0) for lid in legs)
+        for cid, legs in corridor_legs.items()
+    }
+    order = sorted(scores, key=lambda cid: (-scores[cid], cid))
+    sentinel = None
+    if budget > 0 and sentinel_due and corridor_legs:
+        sentinel = max(
+            corridor_legs,
+            key=lambda cid: sum(leg_length_m[lid] * leg_ages.get(lid, 1440.0) for lid in corridor_legs[cid]),
+        )
+        order.remove(sentinel)
+        order.insert(0, sentinel)
+    return order, scores, sentinel
+
+
 def replay_corridor_policies(
     config: dict[str, Any],
     obs_df: pd.DataFrame,
@@ -1064,58 +1093,26 @@ def replay_corridor_policies(
                     chosen_cids = [cid for _, cid in scores[:quota]]
                 elif policy_name == "optimized_ml":
                     w_ctx = causal_weather_at(weather_records, t_k)
-                    # Budgeted oldest-corridor sentinel every 3 hours (180 min)
-                    hour_block = int(t_k.timestamp() // (3 * 3600))
-                    remaining_cids_ml = list(corridor_ids)
-                    if last_sentinel_hour != hour_block and quota >= 1:
-                        stalest_cid = max(
-                            remaining_cids_ml,
-                            key=lambda cid: sum(
-                                leg_length_m[lid]
-                                * (
-                                    1440.0
-                                    if lid not in latest_cached
-                                    else max(0.0, (t_k - latest_cached[lid]["req_ts"]).total_seconds() / 60.0)
-                                )
-                                for lid in corridor_legs[cid]
-                            ),
+                    hour_block = sentinel_block(t_k)
+                    feat_lids = [lid for lid in all_legs if lid in latest_cached]
+                    feat_rows = [
+                        compute_single_leg_feature_row(
+                            policy_history[lid], latest_cached[lid], prev_cached.get(lid), t_k, w_ctx,
                         )
-                        chosen_cids.append(stalest_cid)
-                        remaining_cids_ml.remove(stalest_cid)
+                        for lid in feat_lids
+                    ]
+                    probs = _predict_pos_prob(est, pd.DataFrame(feat_rows)[feat_cols]) if feat_rows else []
+                    leg_ages = {
+                        lid: max(0.0, (t_k - obs["req_ts"]).total_seconds() / 60)
+                        for lid, obs in latest_cached.items()
+                    }
+                    ranked, _, sentinel = rank_refresh_corridors(
+                        corridor_legs, leg_length_m, dict(zip(feat_lids, probs)), leg_ages,
+                        quota, last_sentinel_hour != hour_block,
+                    )
+                    chosen_cids = ranked[:quota]
+                    if sentinel is not None:
                         last_sentinel_hour = hour_block
-
-                    slots_left = quota - len(chosen_cids)
-                    if slots_left > 0:
-                        # Leg-level ML prediction -> corridor-level expected refresh gain
-                        feat_rows = []
-                        feat_lids = []
-                        leg_probs: dict[str, float] = {}
-                        for lid in all_legs:
-                            c_obs = latest_cached.get(lid)
-                            if c_obs is None:
-                                leg_probs[lid] = 1.0
-                            else:
-                                feat_rows.append(
-                                    compute_single_leg_feature_row(
-                                        policy_history[lid],
-                                        c_obs,
-                                        prev_cached.get(lid),
-                                        t_k,
-                                        w_ctx,
-                                    )
-                                )
-                                feat_lids.append(lid)
-                        if feat_rows:
-                            probs = _predict_pos_prob(est, pd.DataFrame(feat_rows)[feat_cols])
-                            for lid, p_val in zip(feat_lids, probs):
-                                leg_probs[lid] = float(p_val)
-
-                        corridor_scores = []
-                        for cid in remaining_cids_ml:
-                            gain = sum(leg_length_m[lid] * leg_probs[lid] for lid in corridor_legs[cid])
-                            corridor_scores.append((gain, cid))
-                        corridor_scores.sort(key=lambda item: (-item[0], item[1]))
-                        chosen_cids.extend(cid for _, cid in corridor_scores[:slots_left])
                 elif policy_name == "hindsight_oracle":
                     oracle_scores = []
                     for cid in corridor_ids:
@@ -1461,6 +1458,7 @@ def run_corridor_study(
         _render_study_plots(policy_df, chosen_artifact, output_dir, learning_df, budget_results)
 
     report = {
+        "data_ref": git_ref,
         "corridors_version": config["corridors_version"],
         "graph_version": config["graph_version"],
         "split": {"train_before": t_b.isoformat(), "test_from": t_f.isoformat(), **split_meta},

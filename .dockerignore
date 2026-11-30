@@ -8,6 +8,10 @@ __pycache__
 *.pyo
 docs/
 tests/
-output/beirut_graph.graphml
-outputs/external_validation/apify/raw/
-outputs/spatial_coverage_benchmark/
+outputs/
+output/*
+!output/beirut_graph.graphml
+cache/
+presentation_kit/
+presentation_kit.zip
+results/

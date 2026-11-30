@@ -4,21 +4,21 @@ WORKDIR /app
 
 ENV PYTHONDONTWRITEBYTECODE=1 \
     PYTHONUNBUFFERED=1 \
-    MODEL_PATH=/app/outputs/corridor_study_nov28/selected_model.joblib \
+    OMP_NUM_THREADS=1 \
+    OPENBLAS_NUM_THREADS=1 \
+    MODEL_PATH=/app/outputs/corridor_study/selected_model.joblib \
     CORRIDORS_CONFIG=/app/config/beirut_corridors.json \
     SPATIAL_REPORT_PATH=/app/outputs/spatial_inference/report.json \
     EXTERNAL_VAL_PATH=/app/outputs/external_validation/validation_report.json \
     MAP_DIR=/app/outputs/beirut_corridor_map
 
-COPY requirements.txt .
-RUN pip install --no-cache-dir -r requirements.txt
+COPY requirements.txt requirements-demo.txt ./
+RUN pip install --no-cache-dir -r requirements-demo.txt
 
 COPY traffic_sensing/ ./traffic_sensing/
 COPY config/beirut_corridors.json ./config/beirut_corridors.json
-COPY outputs/corridor_study_nov28/selected_model.joblib ./outputs/corridor_study_nov28/selected_model.joblib
-COPY outputs/spatial_inference/report.json ./outputs/spatial_inference/report.json
-COPY outputs/external_validation/validation_report.json ./outputs/external_validation/validation_report.json
-COPY outputs/beirut_corridor_map/ ./outputs/beirut_corridor_map/
+COPY output/beirut_graph.graphml ./output/beirut_graph.graphml
+COPY map_viewer/dist/vendor/ ./map_viewer/dist/vendor/
 
 EXPOSE 8000
 

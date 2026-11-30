@@ -37,12 +37,14 @@ from sklearn.linear_model import Ridge
 from sklearn.metrics import f1_score, precision_score, r2_score, recall_score
 from sklearn.model_selection import GroupKFold
 
-from .corridor_study import classify_tier, load_corridor_dataset
+from .corridor_study import LOCAL_TZ, classify_tier, load_corridor_dataset
 from .road_graph import DEFAULT_GRAPH, haversine_m, load_road_graph
 
 DEFAULT_CORRIDORS_CONFIG = Path(__file__).resolve().parent.parent / "config" / "beirut_corridors.json"
 DEFAULT_OUTPUT_DIR = Path(__file__).resolve().parent.parent / "outputs" / "spatial_inference"
 BEIRUT_CBD_LON_LAT = (35.5048, 33.8968)
+API_SPATIAL_ESTIMATOR = "midpoint_top3"
+API_SPATIAL_RADIUS_M = 750.0
 
 ARTERIAL_HIGHWAYS = frozenset(
     {
@@ -226,6 +228,7 @@ def extract_leg_metadata(config: dict[str, Any], network) -> dict[str, dict[str,
                 "mid_lon": mid_lon,
                 "bearing_deg": bearing,
                 "anchor_nodes": anchors,
+                "edge_ids": frozenset(edge_ids),
                 "expected_distance_m": exp_dist_m,
                 "expected_free_flow_kph": exp_dist_m / exp_ff_sec * 3.6,
                 "leg_length_km": leg_len_km,
@@ -333,6 +336,52 @@ def kernel_weight(
     )
 
 
+def midpoint_catalog(config: dict[str, Any]) -> dict[str, dict[str, Any]]:
+    return {
+        str(leg["leg_id"]): {
+            "corridor_id": str(corridor["corridor_id"]),
+            "point": (
+                (float(leg["start_lon"]) + float(leg["end_lon"])) / 2,
+                (float(leg["start_lat"]) + float(leg["end_lat"])) / 2,
+            ),
+            "bearing": float(leg.get("start_bearing") or 0.0),
+            "highway": norm_highway(leg.get("dominant_highway")),
+            "highway_rank": highway_rank(leg.get("dominant_highway")),
+            "expected_free_flow_sec": max(1.0, float(leg.get("expected_free_flow_sec", 30.0))),
+        }
+        for corridor in config["corridors"]
+        for leg in corridor["legs"]
+    }
+
+
+def rank_midpoint_probes(point, highway, bearing, catalog):
+    """Rank in-radius candidates using the same weights for serving and evaluation."""
+    rank = highway_rank(highway)
+    candidates = []
+    for leg_id, leg in catalog.items():
+        distance = haversine_m(point, leg["point"])
+        if distance <= API_SPATIAL_RADIUS_M:
+            alignment = 1.0 if bearing is None else math.cos(math.radians(bearing - leg["bearing"]))
+            weight = kernel_weight(distance, alignment, abs(rank - leg["highway_rank"]) <= 1,
+                                   use_abs_bearing=True)
+            candidates.append((weight, distance, leg_id))
+    return sorted(candidates, key=lambda item: (-item[0], item[1], item[2]))
+
+
+def estimate_midpoint_delay(candidates, delays):
+    """Use the three best available probes or abstain if all are missing."""
+    probes = []
+    for weight, distance, leg_id in candidates:
+        delay = delays.get(leg_id)
+        if delay is not None and math.isfinite(delay) and delay > 0:
+            probes.append((weight, distance, leg_id, delay))
+            if len(probes) == 3:
+                break
+    if not probes:
+        return None, []
+    return sum(w * delay for w, _, _, delay in probes) / sum(p[0] for p in probes), probes
+
+
 def build_unmonitored_edge_inference_refs(
     network,
     config: dict[str, Any],
@@ -425,27 +474,30 @@ def build_unmonitored_edge_inference_refs(
     return leg_id_list, refs_by_pair
 
 
+def fit_calibration_free_flow(usable: pd.DataFrame, test_start: pd.Timestamp) -> dict[str, float]:
+    """Fit overnight medians from observations already available before the test."""
+    overnight = usable.loc[
+        (usable["beirut_dt"].dt.hour < 5)
+        & (usable["req_ts"] < test_start)
+        & (usable["avail_ts"] < test_start)
+    ]
+    return overnight.groupby("leg_id")["duration_sec"].median().clip(lower=1.0).to_dict()
+
+
 def prepare_spatial_observations(
     config: dict[str, Any],
     obs_df: pd.DataFrame,
     leg_meta: dict[str, dict[str, Any]],
 ) -> pd.DataFrame:
-    """Filter usable corridor leg observations and attach 03:00 AM free-flow delay ratios."""
+    """Normalize unseen-road outcomes using static configured free-flow times."""
     usable = obs_df[~obs_df["detour_flag"]].copy()
     if usable.empty:
         raise ValueError("Zero usable (non-detour) observations available for spatial inference")
 
-    ff_by_leg: dict[str, float] = {}
-    for leg_id, grp in usable.groupby("leg_id"):
-        overnight = grp[grp["beirut_dt"].dt.hour < 5]
-        if len(overnight) >= 1:
-            ff_by_leg[str(leg_id)] = float(overnight["duration_sec"].median())
-        else:
-            ff_by_leg[str(leg_id)] = float(grp["expected_free_flow_sec"].iloc[0])
-
     usable["leg_id"] = usable["leg_id"].astype(str)
     usable = usable[usable["leg_id"].isin(leg_meta)].copy()
-    usable["baseline_ff_sec"] = usable["leg_id"].map(lambda lid: max(1.0, ff_by_leg[lid]))
+    ff_by_leg = {lid: leg["expected_free_flow_sec"] for lid, leg in midpoint_catalog(config).items()}
+    usable["baseline_ff_sec"] = usable["leg_id"].map(ff_by_leg)
     usable["expected_distance_m"] = pd.to_numeric(usable["expected_distance_m"], errors="coerce")
     usable["baseline_speed_kph"] = usable["expected_distance_m"] / usable["baseline_ff_sec"] * 3.6
     usable["delay_ratio"] = np.clip(usable["duration_sec"] / usable["baseline_ff_sec"], 0.5, 6.0)
@@ -762,6 +814,7 @@ def _determine_validated_radius(distance_decay_rows: list[dict[str, Any]], best_
 
 def _run_virtual_sensor_benchmark(
     snap_records: list[dict[str, Any]],
+    usable: pd.DataFrame,
     leg_ids: list[str],
     leg_spines: np.ndarray,
     mats: dict[str, np.ndarray],
@@ -775,8 +828,25 @@ def _run_virtual_sensor_benchmark(
     n_cal_days = min(2, len(unique_dates) - 1)
     cal_dates = unique_dates[:n_cal_days]
     test_dates = unique_dates[n_cal_days:]
-    cal_snaps = [s for s in snap_records if s["local_date"] in cal_dates]
-    test_snaps = [s for s in snap_records if s["local_date"] in test_dates]
+    test_start = pd.Timestamp(test_dates[0], tz=LOCAL_TZ).tz_convert("UTC")
+    fitted = fit_calibration_free_flow(usable, test_start)
+    static_baselines = usable.groupby("leg_id")["baseline_ff_sec"].first().to_dict()
+    factors = np.ones(len(leg_ids))
+    for index, lid in enumerate(leg_ids):
+        if lid in fitted:
+            factors[index] = fitted[lid] / static_baselines[lid]
+    calibrated = [
+        {
+            **s,
+            "calibrated_target_delays": np.clip(s["raw_static_delays"] / factors, 0.5, 6.0),
+            "obs_mask": s["obs_mask"] & (
+                s["observable_before_test"] if s["local_date"] in cal_dates else True
+            ),
+        }
+        for s in snap_records
+    ]
+    cal_snaps = [s for s in calibrated if s["local_date"] in cal_dates]
+    test_snaps = [s for s in calibrated if s["local_date"] in test_dates]
     if not cal_snaps or not test_snaps:
         return None
 
@@ -883,7 +953,7 @@ def _run_virtual_sensor_benchmark(
                     idw_val = float(out["graph_idw"][pos])
                     city_val = float(out["citywide_mean"][pos])
                     sensor_vals = srec["delays"][mon_cols]
-                    sensor_vals = np.where(np.isfinite(sensor_vals), sensor_vals, idw_val)
+                    sensor_vals = np.where(srec["obs_mask"][mon_cols], sensor_vals, idw_val)
                     hs, hc = float(srec["hour_sin"]), float(srec["hour_cos"])
                     hs2 = 2.0 * hs * hc
                     hc2 = hc * hc - hs * hs
@@ -896,7 +966,7 @@ def _run_virtual_sensor_benchmark(
                     rows_idw.append(idw_val)
                     rows_city.append(city_val)
                     rows_feat.append(out["features"][pos])
-                    ys.append(float(srec["delays"][ti]))
+                    ys.append(float(srec["calibrated_target_delays"][ti]))
                     spds.append(float(srec["speeds"][ti]))
                     bsps.append(float(srec["base_speeds"][ti]))
                 if not rows_x:
@@ -950,16 +1020,25 @@ def _run_virtual_sensor_benchmark(
                 else te_data["idw"]
             )
 
-            eval_ys.append(te_data["y"])
+            # Score every model against the same static target reference. Only
+            # the calibrated models may translate via a retired target's fitted baseline.
+            static_target = np.array([
+                s["delays"][ti] for i, s in enumerate(test_snaps)
+                if i in test_ctx and ti in test_ctx[i]["leg_pos"]
+            ])
+            eval_ys.append(static_target)
             eval_spds.append(te_data["spd"])
             eval_bsps.append(te_data["bsp"])
             pred_buckets["zero_shot_citywide"].append(te_data["city"])
             pred_buckets["zero_shot_graph_idw"].append(te_data["idw"])
             pred_buckets["zero_shot_spatial_gbdt"].append(pred_gbdt)
-            pred_buckets["calibrated_time_only"].append(pred_time)
-            pred_buckets["calibrated_bias_idw"].append(pred_bias)
-            pred_buckets["calibrated_sensors_only_ridge"].append(pred_sens)
-            pred_buckets["calibrated_virtual_sensor_ridge"].append(pred_ridge)
+            for name, pred in (
+                ("calibrated_time_only", pred_time),
+                ("calibrated_bias_idw", pred_bias),
+                ("calibrated_sensors_only_ridge", pred_sens),
+                ("calibrated_virtual_sensor_ridge", pred_ridge),
+            ):
+                pred_buckets[name].append(np.clip(pred * factors[ti], 0.5, 6.0))
 
     if not eval_ys:
         return None
@@ -985,7 +1064,60 @@ def _run_virtual_sensor_benchmark(
         "test_dates": test_dates,
         "calibration_snapshots": len(cal_snaps),
         "test_snapshots": len(test_snaps),
+        "calibration_cutoff_utc": test_start.isoformat(),
+        "legs_with_calibrated_free_flow": len(fitted),
+        "scoring_baseline": "static_graph_free_flow",
         "models": models_out,
+    }
+
+
+def without_held_edges(train_indices, test_indices, edges_by_leg):
+    """Remove whole source legs that traverse a held-out directed edge."""
+    held = set().union(*(edges_by_leg[i] for i in test_indices))
+    return np.array([i for i in train_indices if held.isdisjoint(edges_by_leg[i])], dtype=int)
+
+
+def _evaluate_midpoint_estimator(config, leg_ids, snap_records, folds):
+    catalog = midpoint_catalog(config)
+    targets = []
+    for train_indices, test_indices in folds:
+        sources = {leg_ids[i]: catalog[leg_ids[i]] for i in train_indices}
+        candidates = {}
+        for i in test_indices:
+            target = catalog[leg_ids[i]]
+            if target["highway"] in ARTERIAL_HIGHWAYS:
+                candidates[i] = rank_midpoint_probes(
+                    target["point"], target["highway"], target["bearing"], sources
+                )
+        targets.append((train_indices, candidates))
+    truth, speed, free_flow, estimates, baseline = [], [], [], [], []
+    eligible = 0
+    for train_indices, candidates in targets:
+        for snapshot in snap_records:
+            delays = {leg_ids[i]: snapshot["delays"][i] for i in train_indices if snapshot["obs_mask"][i]}
+            city_mean = sum(delays.values()) / len(delays) if delays else None
+            for i, probes in candidates.items():
+                if not snapshot["obs_mask"][i]:
+                    continue
+                eligible += 1
+                estimate, _ = estimate_midpoint_delay(probes, delays)
+                if estimate is None:
+                    continue
+                estimates.append(estimate)
+                truth.append(snapshot["delays"][i])
+                speed.append(snapshot["speeds"][i])
+                free_flow.append(snapshot["base_speeds"][i])
+                baseline.append(city_mean)
+    arrays = [np.array(values) for values in (truth, speed, free_flow)]
+    return {
+        "estimator": API_SPATIAL_ESTIMATOR,
+        "radius_m": API_SPATIAL_RADIUS_M,
+        "validation_design": "leave_spines_out_same_sweep",
+        "eligible_observations": eligible,
+        "estimated_observations": len(estimates),
+        "coverage_fraction": len(estimates) / eligible if eligible else None,
+        "metrics": _evaluate_predictions(*arrays, np.array(estimates)) if estimates else None,
+        "citywide_mean_same_subset": _evaluate_predictions(*arrays, np.array(baseline)) if estimates else None,
     }
 
 
@@ -1105,23 +1237,35 @@ def run_spatial_inference(
     mats = _precompute_spatial_matrices(leg_ids, leg_meta, pairwise, downstream_by_leg, upstream_by_leg)
 
     usable_df["leg_idx"] = usable_df["leg_id"].map(leg_to_idx)
+    dates = sorted(usable_df["local_date_str"].unique())
+    test_start = (
+        pd.Timestamp(dates[min(2, len(dates) - 1)], tz=LOCAL_TZ).tz_convert("UTC")
+        if len(dates) >= 2 else None
+    )
     snap_records: list[dict[str, Any]] = []
     for sid, grp in usable_df.groupby("snapshot_id", sort=False):
         delays = np.full(len(leg_ids), np.nan, dtype=np.float64)
         speeds = np.full(len(leg_ids), np.nan, dtype=np.float64)
         base_speeds = np.full(len(leg_ids), np.nan, dtype=np.float64)
         obs_mask = np.zeros(len(leg_ids), dtype=bool)
+        raw_static_delays = delays.copy()
+        observable_before_test = obs_mask.copy()
         idx_arr = grp["leg_idx"].to_numpy(dtype=int)
         delays[idx_arr] = grp["delay_ratio"].to_numpy(dtype=np.float64)
         speeds[idx_arr] = grp["obs_speed_kph"].to_numpy(dtype=np.float64)
         base_speeds[idx_arr] = grp["baseline_speed_kph"].to_numpy(dtype=np.float64)
         obs_mask[idx_arr] = True
+        raw_static_delays[idx_arr] = (grp["duration_sec"] / grp["baseline_ff_sec"]).to_numpy()
+        if test_start is not None:
+            observable_before_test[idx_arr] = (grp["avail_ts"] < test_start).to_numpy()
         first_row = grp.iloc[0]
         snap_records.append(
             {
                 "snapshot_id": str(sid),
                 "local_date": str(first_row["local_date_str"]),
                 "delays": delays,
+                "raw_static_delays": raw_static_delays,
+                "observable_before_test": observable_before_test,
                 "speeds": speeds,
                 "base_speeds": base_speeds,
                 "obs_mask": obs_mask,
@@ -1133,7 +1277,13 @@ def run_spatial_inference(
 
     gkf = GroupKFold(n_splits=actual_folds)
     dummy_X = np.zeros((len(leg_ids), 1))
-    folds = list(gkf.split(dummy_X, groups=leg_spines))
+    edges_by_leg = [leg_meta[lid]["edge_ids"] for lid in leg_ids]
+    folds = [
+        (without_held_edges(train, test, edges_by_leg), test)
+        for train, test in gkf.split(dummy_X, groups=leg_spines)
+    ]
+    if any(len(train) == 0 for train, _ in folds):
+        raise ValueError("No non-overlapping source legs in a held-out fold")
 
     oof_y_ratio: list[np.ndarray] = []
     oof_y_speed: list[np.ndarray] = []
@@ -1251,6 +1401,11 @@ def run_spatial_inference(
             kept_spines = set(rng.choice(unique_spines, size=n_keep, replace=False))
             mon_mask = np.array([sp in kept_spines for sp in leg_spines], dtype=bool)
             tst_mask = ~mon_mask
+            sources = without_held_edges(np.flatnonzero(mon_mask), np.flatnonzero(tst_mask), edges_by_leg)
+            mon_mask[:] = False
+            mon_mask[sources] = True
+            if not len(sources):
+                continue
             ys, spds, bsps, p_idw, p_city = [], [], [], [], []
             for srec in snap_records:
                 tst_targets = np.flatnonzero(srec["obs_mask"] & tst_mask)
@@ -1296,14 +1451,17 @@ def run_spatial_inference(
 
     virtual_sensor = _run_virtual_sensor_benchmark(
         snap_records=snap_records,
+        usable=usable_df,
         leg_ids=leg_ids,
         leg_spines=leg_spines,
         mats=mats,
         static_arrays=static_arrays,
         folds=folds,
     )
+    serving = _evaluate_midpoint_estimator(config, leg_ids, snap_records, folds)
 
-    effective_radius = validated_radius_m if validated_radius_m > 0 else 750.0
+    # The viewer uses its own graph-neighbor interpolation with a fixed search radius.
+    effective_radius = 750.0
     _, unmon_refs = build_unmonitored_edge_inference_refs(network, config, max_radius_m=effective_radius)
     total_arterial_km = 0.0
     covered_arterial_km = 0.0
@@ -1349,6 +1507,7 @@ def run_spatial_inference(
     )
 
     report = {
+        "data_ref": git_ref,
         "corridors_version": config["corridors_version"],
         "graph_version": config["graph_version"],
         "snapshots": len(snap_records),
@@ -1356,6 +1515,14 @@ def run_spatial_inference(
         "unique_legs_evaluated": int(usable_df["leg_id"].nunique()),
         "unique_spines_evaluated": int(len(unique_spines)),
         "cv_folds": actual_folds,
+        "spatial_cv_dates": dates,
+        "spatial_cv_design": "hold out entire spines within the same observation dates",
+        "source_leg_exclusion": "exclude source legs that share a directed edge with a held-out leg",
+        "fold_source_leg_counts": [len(train) for train, _ in folds],
+        "zero_shot_baseline": "static_graph_free_flow",
+        "route_geometry_audited": route_audit_path is not None,
+        "excluded_detour_rows": int(obs_df["detour_flag"].sum()),
+        "api_midpoint_estimator": serving,
         "best_model": best_model,
         "validated_radius_m": validated_radius_m,
         "best_model_metrics": best_model_row,
@@ -1373,7 +1540,9 @@ def run_spatial_inference(
         f"- **Corridors Version:** `{config['corridors_version']}` ({len(unique_spines)} spines, {usable_df['leg_id'].nunique()} active legs)",
         f"- **Data Scope:** `{len(snap_records)}` snapshots, `{len(all_y_ratio):,}` usable observations (`{actual_folds}`-fold Leave-Spines-Out CV)",
         f"- **Best Zero-Shot Model:** `{best_model}` (Delay Ratio MAE: `{best_model_row['delay_ratio_mae']}`, Speed MAE: `{best_model_row['speed_mae_kph']} km/h`, Tier +/-1: `{best_model_row['tier_within1_acc']:.1%}`)",
-        f"- **Validated Map Inference Radius:** `{validated_radius_m:.0f} m`",
+        f"- **Exploratory graph-model distance threshold:** `{validated_radius_m:.0f} m`",
+        "- Spatial folds use static graph free-flow times and share dates. Source legs that share a directed edge with a withheld leg are excluded. Only the virtual-sensor test measures later-date generalization.",
+        f"- The API midpoint estimator returned `{serving['estimated_observations']:,}/{serving['eligible_observations']:,}` estimates at its fixed `{API_SPATIAL_RADIUS_M:.0f} m` search radius. See `api_midpoint_estimator` in report.json for its own scores and a matched baseline.",
         "",
         "## 1. Zero-Shot Leave-Spines-Out Comparison (Never Probed Once)",
         "",

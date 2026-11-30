@@ -22,7 +22,7 @@ from shapely.ops import linemerge
 
 from .corridor_study import classify_tier, load_corridor_dataset
 from .road_graph import DEFAULT_GRAPH, load_road_graph
-from .spatial_inference import ARTERIAL_HIGHWAYS, build_unmonitored_edge_inference_refs, norm_highway
+from .spatial_inference import ARTERIAL_HIGHWAYS, build_unmonitored_edge_inference_refs, midpoint_catalog, norm_highway
 
 DEFAULT_CORRIDORS_CONFIG = Path(__file__).resolve().parent.parent / "config" / "beirut_corridors.json"
 DEFAULT_OUTPUT_DIR = Path(__file__).resolve().parent.parent / "outputs" / "beirut_corridor_map"
@@ -294,7 +294,7 @@ function computeInferredState(f, snap) {{
   for (const [legIdx, w] of f.properties.infer_refs) {{
     const lid = legIds[legIdx];
     const rec = lid ? snap.legs[lid] : null;
-    if (rec && rec.delay_ratio != null) {{
+    if (rec && !rec.detour_flag && rec.delay_ratio != null) {{
       num += w * rec.delay_ratio;
       den += w;
     }}
@@ -333,15 +333,11 @@ function buildUnmonitoredPopup(f) {{
   const showInferred = document.getElementById("toggle-inferred").checked;
   const inf = showInferred ? computeInferredState(f, currentSnap) : null;
   if (inf) {{
-    const si = (snapData && snapData.spatial_inference) || {{}};
-    const maeNote = si.delay_ratio_mae != null
-      ? `<br>Stage C LSO Val MAE: <b>${{si.delay_ratio_mae}}</b> ratio (${{si.speed_mae_kph}} km/h)`
-      : "";
-    return `<b>Inferred ${{hw}} (NOT directly probed)</b><br>` +
+    return `<b>Inferred ${{hw}} (graph-neighbor weighted average)</b><br>` +
       `Est. Delay Ratio: <b>${{inf.delay_ratio}}x</b> (${{TIER_LABELS[inf.tier]}})<br>` +
-      `Nearest Probe: <b>${{p.infer_dist_m}} m</b>` + maeNote;
+      `Nearest configured probe: <b>${{p.infer_dist_m}} m</b>`;
   }}
-  return `<b>Unmonitored Street (${{hw}})</b><br>State: <b>Unknown</b> (outside validated inference toggle/radius).`;
+  return `<b>Unmonitored Street (${{hw}})</b><br>State: <b>Unknown</b> (inference hidden or no usable nearby reading).`;
 }}
 
 function renderBaselineNote(summary, si) {{
@@ -360,8 +356,7 @@ function renderBaselineNote(summary, si) {{
     text = `Baseline: ${{summary.overnight_03am_legs}} overnight 03:00 AM legs, ${{summary.osm_fallback_legs}} OSM speed-limit fallback legs.`;
   }}
   if (si && si.radius_m > 0 && si.inferred_features > 0) {{
-    text += ` Stage C infers ${{si.inferred_features}} nearby arterials (&le;${{Math.round(si.radius_m)}}m` +
-      (si.delay_ratio_mae != null ? `, LSO MAE ${{si.delay_ratio_mae}}` : "") + `).`;
+    text += ` Graph-neighbor interpolation is available for up to ${{si.inferred_features}} nearby road features (${{Math.round(si.radius_m)}} m search radius).`;
   }}
   el.innerHTML = text;
 }}
@@ -381,18 +376,20 @@ function renderSnapshot(idx) {{
     filter: (f) => filterCid === "ALL" || f.properties.corridor_id === filterCid,
     style: (f) => {{
       const rec = snap.legs[f.properties.leg_id];
-      const color = rec ? (TIER_COLORS[rec.tier] || "#94a3b8") : "#94a3b8";
+      const color = rec && !rec.detour_flag ? (TIER_COLORS[rec.tier] || "#94a3b8") : "#94a3b8";
       return {{ color, weight: 4.4, opacity: 0.92 }};
     }},
     onEachFeature: (f, layer) => {{
       const p = f.properties;
       const rec = snap.legs[p.leg_id];
-      if (rec) {{
+      if (rec && rec.detour_flag) detours += 1;
+      if (rec && !rec.detour_flag) {{
         if (rec.live_speed_kph != null) speeds.push(rec.live_speed_kph);
         if (rec.live_probe_pct != null) probes.push(rec.live_probe_pct);
-        if (rec.detour_flag) detours += 1;
       }}
-      const body = rec
+      const body = rec && rec.detour_flag
+        ? `<b>${{p.corridor_id}}</b><br>State: <b>Unknown</b> (observation failed route checks).`
+        : rec
         ? `<b>${{p.corridor_id}}</b> (Leg ${{p.leg_index}})<br>` +
           `Highway: ${{p.dominant_highway}}<br>` +
           `Live Duration: <b>${{rec.duration_sec}}s</b> (Baseline: ${{rec.baseline_ff_sec}}s, ${{rec.baseline_source}})<br>` +
@@ -401,7 +398,7 @@ function renderSnapshot(idx) {{
           `Live Probe: ${{rec.live_probe_pct != null ? Math.round(rec.live_probe_pct * 100) + "%" : "n/a"}} | Detour: ${{rec.detour_flag}}`
         : `<b>${{p.corridor_id}}</b><br>No observation in this snapshot.`;
       layer.bindPopup(body);
-      layer.bindTooltip(`${{p.corridor_id}} | ${{rec ? rec.live_speed_kph + " km/h (" + rec.delay_ratio + "x)" : "n/a"}}`);
+      layer.bindTooltip(`${{p.corridor_id}} | ${{rec && !rec.detour_flag ? rec.live_speed_kph + " km/h (" + rec.delay_ratio + "x)" : "Unknown"}}`);
     }}
   }}).addTo(map);
   if (unmonitoredLayer && map.hasLayer(unmonitoredLayer)) {{
@@ -497,30 +494,21 @@ def export_corridor_map(
     output_dir: Path = DEFAULT_OUTPUT_DIR,
     spatial_report: Path | None = None,
     spatial_radius_m: float | None = None,
+    route_audit: Path | None = None,
 ) -> dict[str, Any]:
     """Export interactive Beirut corridor GeoJSON, unmonitored road context, snapshots JSON, and HTML viewer."""
-    config, obs_df, weather_df = load_corridor_dataset(config_path, data_dir, git_ref)
-    network = load_road_graph(graph_path)
+    config, obs_df, weather_df = load_corridor_dataset(config_path, data_dir, git_ref, route_audit=route_audit)
+    network = load_road_graph(graph_path, expected_version=config.get("graph_version"))
     leg_geoms = _build_leg_geometries(network, config)
+    static_baselines = {lid: leg["expected_free_flow_sec"] for lid, leg in midpoint_catalog(config).items()}
 
-    spatial_meta: dict[str, Any] = {}
+    report_radius = 750.0
     if spatial_report is not None and Path(spatial_report).exists():
         rep = json.loads(Path(spatial_report).read_text(encoding="utf-8"))
-        bm = rep.get("best_model_metrics", {})
-        spatial_meta = {
-            "best_model": rep.get("best_model"),
-            "validated_radius_m": float(rep.get("validated_radius_m", 0.0)),
-            "delay_ratio_mae": bm.get("delay_ratio_mae"),
-            "speed_mae_kph": bm.get("speed_mae_kph"),
-            "tier_within1_acc": bm.get("tier_within1_acc"),
-        }
+        if rep.get("zero_shot_baseline") == "static_graph_free_flow":
+            report_radius = float(rep["network_extension"]["effective_radius_m"])
 
-    if spatial_radius_m is not None:
-        effective_radius = float(spatial_radius_m)
-    elif spatial_meta:
-        effective_radius = float(spatial_meta["validated_radius_m"])
-    else:
-        effective_radius = 750.0
+    effective_radius = report_radius if spatial_radius_m is None else float(spatial_radius_m)
 
     unmonitored_geojson = _build_unmonitored_background_geojson(
         network, config, spatial_radius_m=effective_radius
@@ -528,18 +516,19 @@ def export_corridor_map(
     inferred_features = sum(
         1 for feat in unmonitored_geojson["features"] if "infer_refs" in feat["properties"]
     )
-    spatial_meta.update({"radius_m": effective_radius, "inferred_features": inferred_features})
+    spatial_meta = {"estimator": "graph_neighbor_top3", "radius_m": effective_radius,
+                    "inferred_features": inferred_features}
 
     # For map display, anchor baseline_ff_sec to overnight median if available else expected_free_flow_sec
     ff_by_leg: dict[str, float] = {}
     baseline_source_by_leg: dict[str, str] = {}
     for leg_id, grp in obs_df.groupby("leg_id"):
-        overnight = grp[grp["beirut_dt"].dt.hour < 5]
+        overnight = grp[(grp["beirut_dt"].dt.hour < 5) & ~grp["detour_flag"]]
         if len(overnight) >= 1:
             ff_by_leg[str(leg_id)] = float(overnight["duration_sec"].median())
             baseline_source_by_leg[str(leg_id)] = "overnight_03am"
         else:
-            ff_by_leg[str(leg_id)] = float(grp["expected_free_flow_sec"].iloc[0])
+            ff_by_leg[str(leg_id)] = static_baselines[str(leg_id)]
             baseline_source_by_leg[str(leg_id)] = "osm_expected_fallback"
 
     n_overnight = sum(1 for src in baseline_source_by_leg.values() if src == "overnight_03am")
@@ -582,8 +571,9 @@ def export_corridor_map(
         legs_dict: dict[str, Any] = {}
         for r in rows:
             lid = str(r["leg_id"])
-            ff = max(1.0, ff_by_leg.get(lid, float(r["expected_free_flow_sec"])))
+            ff = max(1.0, ff_by_leg[lid])
             dr = round(float(r["duration_sec"]) / ff, 2)
+            static_ratio = min(6.0, max(0.5, float(r["duration_sec"]) / static_baselines[lid]))
             probe = _opt_float(r.get("live_probe_pct"))
             spd = _opt_float(r.get("live_speed_kph"))
             legs_dict[lid] = {
@@ -591,6 +581,7 @@ def export_corridor_map(
                 "baseline_ff_sec": round(ff, 1),
                 "baseline_source": baseline_source_by_leg.get(lid, "osm_expected_fallback"),
                 "delay_ratio": dr,
+                "static_delay_ratio": static_ratio,
                 "tier": classify_tier(dr),
                 "distance_m": round(float(r["distance_m"]), 1),
                 "live_speed_kph": None if spd is None else round(spd, 1),
@@ -682,6 +673,7 @@ def main() -> None:
     parser.add_argument("--output", type=Path, default=DEFAULT_OUTPUT_DIR)
     parser.add_argument("--spatial-report", type=Path, default=None)
     parser.add_argument("--spatial-radius-m", type=float, default=None)
+    parser.add_argument("--route-audit", type=Path)
     args = parser.parse_args()
 
     res = export_corridor_map(
@@ -692,6 +684,7 @@ def main() -> None:
         output_dir=args.output,
         spatial_report=args.spatial_report,
         spatial_radius_m=args.spatial_radius_m,
+        route_audit=args.route_audit,
     )
     print(json.dumps(res, indent=2))
 

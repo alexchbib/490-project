@@ -1,0 +1,11 @@
+candidate_id,model_family,effective_model_family,feature_set,feature_count,eligible,train_brier,val_brier,val_daily_se,val_pr_auc,val_log_loss
+constant_prior,constant_prior,constant_prior,core,0,True,0.2311,0.2422,0.0,0.4073,0.67753
+logistic__core,logistic,logistic,core,9,True,0.18983,0.21354,0.0,0.6083,0.6176
+random_forest__core,random_forest,random_forest,core,9,True,0.15817,0.17318,0.0,0.7748,0.52217
+hist_gbdt__core,hist_gbdt,hist_gbdt,core,9,True,0.14484,0.16277,0.0,0.7958,0.49366
+logistic__history,logistic,logistic,history,13,True,0.18822,0.20788,0.0,0.6363,0.60215
+random_forest__history,random_forest,random_forest,history,13,True,0.15756,0.16481,0.0,0.7975,0.50244
+hist_gbdt__history,hist_gbdt,hist_gbdt,history,13,True,0.13843,0.14326,0.0,0.8419,0.44383
+logistic__weather,logistic,logistic,weather,17,True,0.18824,0.20789,0.0,0.6362,0.6022
+random_forest__weather,random_forest,random_forest,weather,17,True,0.15813,0.16546,0.0,0.796,0.50429
+hist_gbdt__weather,hist_gbdt,hist_gbdt,weather,17,True,0.13868,0.14328,0.0,0.8421,0.44387

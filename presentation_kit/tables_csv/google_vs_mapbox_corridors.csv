@@ -1,0 +1,11 @@
+corridor_id,legs,route_matched,distance_mapbox_km,distance_google_km,dist_diff_pct,duration_mapbox_sec,duration_google_sec,dur_diff_sec,dur_pct_diff,speed_mapbox_kph,speed_google_kph,speed_diff_kph,via_google
+c01_north_coastal_inbound,8,True,9.56,9.58,0.2,1131.2,822.0,-309.2,-27.3,30.4,42.0,11.5,Kfar Aabida Seaside Rd
+c01_north_coastal_outbound,8,True,9.67,10.31,6.6,1091.3,912.0,-179.3,-16.4,31.9,40.7,8.8,Charles Helou/Route 51M
+c02_south_airport_inbound,8,True,14.92,14.91,-0.0,1784.0,1589.0,-195.0,-10.9,30.1,33.8,3.7,Quobbeh
+c02_south_airport_outbound,8,True,15.19,17.23,13.4,2005.5,1830.0,-175.5,-8.8,27.3,33.9,6.6,Bechara El Khoury and November_22
+c03_ring_hamra_westbound,7,True,3.73,3.73,0.2,876.9,677.0,-199.9,-22.8,15.3,19.8,4.6,Bechara El Khoury and General Foaad Chehab
+c04_corniche_seaside_southbound,8,True,8.12,8.47,4.3,1088.8,903.0,-185.8,-17.1,26.9,33.8,6.9,Paris
+c05_damascus_rd_eastbound,8,True,8.1,8.55,5.5,1175.8,1109.0,-66.8,-5.7,24.8,27.7,2.9,Sursock
+c06_achrafieh_eastbound,7,False,5.11,6.17,20.7,828.0,801.0,-27.0,-3.3,22.2,27.7,5.5,Michel Bustros and Sagesse
+c08_mazraa_eastbound,7,False,3.93,5.7,45.0,719.4,699.0,-20.4,-2.8,19.7,29.3,9.7,Saeb Salam
+c11_emile_lahoud_southbound,8,True,8.83,8.86,0.3,1171.5,1021.0,-150.5,-12.8,27.1,31.2,4.1,Pierre Gemayel

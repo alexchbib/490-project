@@ -1,445 +1,1339 @@
 <!DOCTYPE html>
 <html lang="en">
+
 <head>
-<meta charset="utf-8" />
-<title>Greater Beirut Budget-Constrained Traffic Sensing and Spatial Inference System</title>
-<style>
-  @page {
-    size: A4;
-    margin: 16mm 16mm 18mm 16mm;
-  }
-  body {
-    font-family: "Georgia", "Times New Roman", serif;
-    font-size: 10pt;
-    line-height: 1.46;
-    color: #111827;
-    margin: 0 auto;
-    max-width: 790px;
-  }
-  header.paper-title {
-    text-align: center;
-    border-bottom: 1.8px solid #0f172a;
-    padding-bottom: 12px;
-    margin-bottom: 14px;
-  }
-  header.paper-title h1 {
-    font-size: 16.5pt;
-    line-height: 1.24;
-    margin: 0 0 6px 0;
-    color: #0f172a;
-  }
-  .subtitle {
-    font-size: 10.5pt;
-    color: #334155;
-    margin-bottom: 5px;
-  }
-  .authors {
-    font-size: 10.5pt;
-    font-weight: bold;
-    color: #0f4c81;
-  }
-  .date {
-    font-size: 9.2pt;
-    color: #475569;
-    margin-top: 2px;
-  }
-  .abstract {
-    background: #f8fafc;
-    border-left: 3.5px solid #0f4c81;
-    padding: 10px 14px;
-    margin: 12px 0 14px 0;
-    font-size: 9.5pt;
-  }
-  .abstract h2 {
-    margin: 0 0 5px 0;
-    font-size: 10.5pt;
-    color: #0f4c81;
-    text-transform: uppercase;
-    letter-spacing: 0.04em;
-  }
-  h2.sec {
-    font-size: 12.5pt;
-    color: #0f4c81;
-    border-bottom: 1px solid #cbd5e1;
-    padding-bottom: 3px;
-    margin-top: 18px;
-    margin-bottom: 7px;
-    page-break-after: avoid;
-  }
-  h3.subsec {
-    font-size: 10.6pt;
-    color: #1e293b;
-    margin-top: 12px;
-    margin-bottom: 4px;
-    page-break-after: avoid;
-  }
-  p {
-    margin: 0 0 7px 0;
-    text-align: justify;
-  }
-  ul, ol {
-    margin: 4px 0 9px 0;
-    padding-left: 20px;
-  }
-  li {
-    margin-bottom: 3.5px;
-  }
-  code {
-    font-family: "Consolas", "Courier New", monospace;
-    font-size: 8.6pt;
-    background: #f1f5f9;
-    padding: 1px 4px;
-    border-radius: 3px;
-  }
-  table {
-    width: 100%;
-    border-collapse: collapse;
-    margin: 9px 0 13px 0;
-    font-size: 8.6pt;
-    page-break-inside: avoid;
-  }
-  caption {
-    font-weight: bold;
-    font-size: 9pt;
-    color: #1e293b;
-    margin-bottom: 4px;
-    text-align: left;
-  }
-  thead th {
-    border-top: 1.5px solid #0f172a;
-    border-bottom: 1px solid #0f172a;
-    padding: 4px 5px;
-    text-align: right;
-    background: #f8fafc;
-  }
-  thead th:first-child { text-align: left; }
-  thead th.left { text-align: left; }
-  tbody td {
-    padding: 3.5px 5px;
-    text-align: right;
-    border-bottom: 1px solid #e2e8f0;
-  }
-  tbody td:first-child { text-align: left; }
-  tbody td.left { text-align: left; }
-  tbody tr:last-child td {
-    border-bottom: 1.5px solid #0f172a;
-  }
-  tbody tr.sep td {
-    border-top: 1.2px solid #94a3b8;
-  }
-  tr.highlight td {
-    background: #eff6ff;
-    font-weight: bold;
-  }
-  figure {
-    margin: 10px 0 13px 0;
-    text-align: center;
-    page-break-inside: avoid;
-  }
-  .fig-row {
-    display: flex;
-    justify-content: space-between;
-    gap: 8px;
-  }
-  .fig-row img {
-    width: 49%;
-    border: 1px solid #e2e8f0;
-  }
-  .fig-row-3 {
-    display: flex;
-    justify-content: space-between;
-    gap: 6px;
-  }
-  .fig-row-3 img {
-    width: 32.5%;
-    border: 1px solid #e2e8f0;
-  }
-  figure img.single {
-    width: 98%;
-    border: 1px solid #e2e8f0;
-  }
-  figcaption {
-    font-size: 8.5pt;
-    color: #475569;
-    margin-top: 4px;
-    text-align: center;
-  }
-  .callout {
-    background: #f1f5f9;
-    border-left: 3.5px solid #0f4c81;
-    padding: 8px 11px;
-    margin: 9px 0;
-    font-size: 9.2pt;
-    page-break-inside: avoid;
-  }
-  .decision-box {
-    background: #f8fafc;
-    border: 1px solid #cbd5e1;
-    border-radius: 4px;
-    padding: 8px 11px;
-    margin: 8px 0 11px 0;
-    font-size: 9.2pt;
-    page-break-inside: avoid;
-  }
-  .page-break { page-break-before: always; }
-</style>
+  <meta charset="utf-8">
+  <title>Beirut Traffic Sensing Under Hard API Budgets — EECE 490 Capstone Report</title>
+  <style>
+    @page {
+      size: A4;
+      margin: 14mm 15mm 15mm 15mm;
+    }
+
+    body {
+      font-family: "Segoe UI", -apple-system, BlinkMacSystemFont, Roboto, Arial, sans-serif;
+      color: #1e293b;
+      line-height: 1.46;
+      font-size: 9.8pt;
+      margin: 0 auto;
+      max-width: 190mm;
+    }
+
+    header {
+      border-bottom: 2.5px solid #1b365d;
+      padding-bottom: 10px;
+      margin-bottom: 14px;
+    }
+
+    h1 {
+      font-size: 17pt;
+      color: #1b365d;
+      margin: 0 0 6px 0;
+      line-height: 1.2;
+    }
+
+    .authors {
+      font-size: 9.8pt;
+      font-weight: 600;
+      color: #0e7490;
+      margin: 0 0 3px 0;
+    }
+
+    .meta {
+      font-size: 8.6pt;
+      color: #475569;
+      margin: 0;
+    }
+
+    h2 {
+      font-size: 12pt;
+      color: #1b365d;
+      border-bottom: 1px solid #cbd5e1;
+      padding-bottom: 3px;
+      margin-top: 15px;
+      margin-bottom: 7px;
+      page-break-after: avoid;
+    }
+
+    h3 {
+      font-size: 10.2pt;
+      color: #0f172a;
+      margin-top: 10px;
+      margin-bottom: 4px;
+      page-break-after: avoid;
+    }
+
+    p {
+      margin: 0 0 7px 0;
+    }
+
+    ul,
+    ol {
+      margin: 4px 0 8px 18px;
+      padding: 0;
+    }
+
+    li {
+      margin-bottom: 3px;
+    }
+
+    .abstract {
+      background: #f8fafc;
+      border-left: 3.5px solid #0e7490;
+      padding: 9px 12px;
+      margin-bottom: 12px;
+      font-size: 9.3pt;
+    }
+
+    .callout {
+      background: #f1f5f9;
+      border: 1px solid #cbd5e1;
+      border-radius: 4px;
+      padding: 8px 11px;
+      margin: 8px 0 10px 0;
+      font-size: 9.1pt;
+      page-break-inside: avoid;
+    }
+
+    .qa-item {
+      background: #f8fafc;
+      border-left: 3px solid #1b365d;
+      padding: 6px 10px;
+      margin-bottom: 7px;
+      font-size: 9.0pt;
+      page-break-inside: avoid;
+    }
+
+    .qa-q {
+      font-weight: 700;
+      color: #1b365d;
+      margin-bottom: 2px;
+    }
+
+    .formula {
+      background: #f8fafc;
+      border: 1px solid #e2e8f0;
+      padding: 6px 10px;
+      font-family: Consolas, "Courier New", monospace;
+      font-size: 8.7pt;
+      margin: 6px 0 8px 0;
+      border-radius: 3px;
+      page-break-inside: avoid;
+    }
+
+    .kpi-row {
+      display: grid;
+      grid-template-columns: repeat(4, 1fr);
+      gap: 8px;
+      margin: 9px 0 11px 0;
+      page-break-inside: avoid;
+    }
+
+    .kpi {
+      background: #f8fafc;
+      border: 1px solid #e2e8f0;
+      border-top: 3px solid #1b365d;
+      border-radius: 4px;
+      padding: 6px 7px;
+      text-align: center;
+    }
+
+    .kpi .val {
+      font-size: 12.5pt;
+      font-weight: 700;
+      color: #1b365d;
+    }
+
+    .kpi .lbl {
+      font-size: 7.8pt;
+      color: #475569;
+      margin-top: 2px;
+    }
+
+    table {
+      width: 100%;
+      border-collapse: collapse;
+      margin: 7px 0 10px 0;
+      font-size: 8.4pt;
+      page-break-inside: avoid;
+    }
+
+    th {
+      background: #1b365d;
+      color: #ffffff;
+      text-align: left;
+      padding: 4.5px 6px;
+      font-weight: 600;
+    }
+
+    td {
+      border-bottom: 1px solid #e2e8f0;
+      padding: 4px 6px;
+      vertical-align: top;
+    }
+
+    tr:nth-child(even) td {
+      background: #f8fafc;
+    }
+
+    tr.highlight td {
+      background: #ecfeff;
+      font-weight: 600;
+    }
+
+    .num {
+      text-align: right;
+      font-variant-numeric: tabular-nums;
+    }
+
+    figure {
+      margin: 9px 0 11px 0;
+      text-align: center;
+      page-break-inside: avoid;
+    }
+
+    figure img {
+      max-width: 100%;
+      border: 1px solid #e2e8f0;
+      border-radius: 3px;
+    }
+
+    .fig-grid {
+      display: grid;
+      grid-template-columns: 1fr 1fr;
+      gap: 10px;
+      margin: 8px 0 11px 0;
+      page-break-inside: avoid;
+    }
+
+    .fig-grid figure {
+      margin: 0;
+    }
+
+    figcaption {
+      font-size: 8.1pt;
+      color: #475569;
+      margin-top: 4px;
+      text-align: left;
+    }
+
+    code {
+      font-family: Consolas, "Courier New", monospace;
+      font-size: 8.5pt;
+      background: #f1f5f9;
+      padding: 1px 3px;
+      border-radius: 2px;
+    }
+
+    .page-break {
+      page-break-before: always;
+    }
+  </style>
 </head>
+
 <body>
 
-<header class="paper-title">
-  <h1>Budget-Constrained Virtual Traffic Sensing and Spatial Inference for Sensor-Poor Cities: Greater Beirut Case Study</h1>
-  <div class="subtitle">Design Decisions, Rejected Alternatives, System Architecture, and Live Validation &mdash; EECE 490 Capstone Report</div>
-  <div class="authors">Alex Chbib &nbsp;&bull;&nbsp; Sarmad Osman &nbsp;&bull;&nbsp; Raymond Masri &nbsp;&bull;&nbsp; Ricardo Ghossoub</div>
-  <div class="date">Interim Data Freeze: November 28, 2026 (13:07 Beirut Local Time)</div>
-</header>
+  <header>
+    <h1>City-Scale Traffic Sensing Under Hard API Budgets:<br>Live Automated Pipeline, Spatial Selection, Adaptive
+      Polling, and Graph Inference in Beirut</h1>
+    <p class="authors">Alex Chbib, Sarmad Osman, Raymond Masri, Ricardo Ghossoub</p>
+    <p class="meta">EECE 490 Capstone Project — Department of Electrical and Computer Engineering, American University
+      of Beirut | Nov 28, 2026 Freeze (Complete 7-Day Update Scheduled Dec 1–2, 2026)</p>
+  </header>
 
-<section class="abstract">
-  <h2>Abstract</h2>
-  <p>Cities without roadside traffic sensors—such as Greater Beirut—lack inductive loops, open traffic camera feeds, and historical speed archives. While consumer navigation platforms display live traffic visually, they block systematic programmatic extraction and provide no structured data exports for urban planning or research. Conversely, naively querying commercial routing APIs at segment granularity costs tens of thousands of dollars per month. We present the complete engineering design, architectural trade-offs, and live validation of a three-stage <strong>Budget-Constrained Virtual Sensor Network</strong> deployed over an immutable OpenStreetMap (OSM) directed road graph of Greater Beirut (<code>27,695</code> directed edges, <code>3,485.11 km</code> total, <code>511.95 km</code> arterial) across <code>124</code> automated collection runs (<code>6,748</code> Mapbox API calls, <code>0</code> failures) and <code>98</code> unified 61-corridor snapshots (<code>42,434</code> leg rows, Nov 24&ndash;28, 2026):</p>
+  <div class="abstract">
+    <strong>Abstract —</strong> Cities like Beirut lack public loop detectors or municipal traffic feeds, leaving
+    commercial routing APIs as the only practical telemetry source. Querying individual road segments one by one
+    exhausts free monthly quotas within hours. This project investigates how much urban traffic observability can be
+    extracted from a strict <strong>$0/month Mapbox quota</strong> indefinitely without sacrificing speed-estimation
+    accuracy. We structure the work around four coupled contributions evaluated against explicit baselines: <strong>(1)
+      Live Automated $0 Sensing Pipeline &amp; Audited Beirut Dataset</strong>, a zero-server <code>cron-job.org</code>
+    &rarr; GitHub Actions collector running automatically 26 times per day right now on 61 fixed multi-waypoint
+    corridors (433 directed legs) over a SHA-256-pinned 27,695-edge OpenStreetMap graph—using 47.6% of Mapbox's 100,000
+    free monthly calls unthrottled (or 12.5% with Stage B, allowing indefinite 365-day/year operation at $0/month)—and
+    cross-checked against simultaneous Google Maps directions (<em>r</em> = 0.9860 on route-matched corridors for
+    $0.0020); <strong>(2) Stage A Spatial Selection</strong> reaching 407.29 km weighted arterial coverage (65.63%
+    recall, 19.83% overlap) vs. 7.45 km naive edge polling and 313.90 km random routing; <strong>(3) Stage B Adaptive
+      Polling</strong> cutting excess delay minutes by 18.7% (35.2 vs. 43.3 min) at 35% call quota and meeting SLA with
+    30% fewer API calls than heuristic rules; and <strong>(4) Stage C Spatial Graph Inference &amp; Virtual
+      Sensors</strong> boosting zero-shot unmonitored speed <em>R</em><sup>2</sup> from 0.292 to 0.495 (4.01 km/h MAE
+    across 3,249 arterials inside 750 m) and reaching <em>R</em><sup>2</sup> = 0.8047 (2.60 km/h MAE, 99.2% &plusmn;1
+    class accuracy) when retired spines are inferred purely from live neighbors.
+    <strong>Abstract —</strong> Cities like Beirut lack public loop detectors or municipal traffic feeds, leaving
+    commercial routing APIs as the only practical telemetry source. Querying individual road segments one by one
+    exhausts free monthly quotas within hours. This project investigates how much urban traffic observability can be
+    extracted from a strict <strong>$0/month Mapbox quota</strong> indefinitely without sacrificing speed-estimation
+    accuracy. We structure the work around four coupled contributions evaluated against explicit baselines: <strong>(1)
+      Live Automated $0 Sensing Pipeline &amp; Audited Beirut Dataset</strong>, a serverless <code>cron-job.org</code>
+    &rarr; GitHub Actions collector running automatically 26 times per day right now on 61 fixed multi-waypoint
+    corridors (433 directed legs) over a SHA-256-pinned 27,695-edge OpenStreetMap graph—consuming 47.6% of Mapbox's
+    100,000 free monthly calls unthrottled (or 16.7% under Stage B at 35% of the full daily schedule, enabling
+    indefinite 365-day/year operation at $0/month)—and cross-checked against simultaneous Google Maps directions
+    (<em>r</em> = 0.9860 on route-matched corridors for $0.0020); <strong>(2) Stage A Spatial Selection</strong>
+    reaching 407.29 km weighted arterial coverage (65.63% recall, 19.83% overlap) vs. 7.45 km naive edge polling and
+    313.90 km random routing; <strong>(3) Stage B Adaptive Polling</strong> cutting validation Brier score from 0.2422
+    to 0.1433 and achieving 18.7% faster mean change detection (35.2 vs. 43.3 min) at 35% call quota while crossing the
+    25% outdated threshold with ~19% fewer calls than staleness heuristics and ~38% fewer than peak-hour rules; and
+    <strong>(4) Stage C Spatial Graph Inference &amp; Virtual Sensors</strong> boosting zero-shot unmonitored speed
+    <em>R</em><sup>2</sup> from 0.292 to 0.495 (4.01 km/h MAE across 3,249 arterials inside 750 m) and reaching
+    <em>R</em><sup>2</sup> = 0.8047 (2.60 km/h MAE, 99.2% &plusmn;1 class accuracy) when retired spines are inferred
+    purely from live neighbors.
+  </div>
+
+  <div class="kpi-row">
+    <div class="kpi">
+      <div class="val">$0 / mo</div>
+      <div class="lbl">47.6% quota full / 12.5% Stage B</div>
+    </div>
+    <div class="kpi">
+      <div class="val">$0 / mo</div>
+      <div class="lbl">47.6% quota full / 16.7% Stage B</div>
+    </div>
+    <div class="kpi">
+      <div class="val">407.29 km</div>
+      <div class="lbl">Stage A coverage (19.83% overlap)</div>
+    </div>
+    <div class="kpi">
+      <div class="val">r = 0.9860</div>
+      <div class="lbl">Google Maps match (2.3 s gap)</div>
+    </div>
+    <div class="kpi">
+      <div class="val">R² = 0.805</div>
+      <div class="lbl">Virtual sensor (2.60 km/h MAE)</div>
+    </div>
+  </div>
+
+  <h2>1. Problem Framing and Architecture Overview</h2>
+  <p>Public traffic ML benchmarks (such as <code>METR-LA</code> and California <code>PeMS</code>) assume fixed
+    government loop detectors streaming speeds continuously at 5-minute intervals. In data-poor cities like Beirut, zero
+    open detectors exist and Mapbox limits free accounts to 100,000 requests/month (Google Routes begins billing after
+    modest credits). Polling individual graph edges wastes one API call on a ~120 m street block (7.45 km total across
+    61 calls).</p>
+  <p>We structure our pipeline around four connected contributions: (1) an automated, continuous $0/month corridor
+    collector producing an audited Beirut dataset, (2) selecting multi-waypoint routes that maximize unique road mileage
+    per call, (3) deciding dynamically when each corridor should be refreshed under a tight call cap, and (4) predicting
+    speeds on unmonitored neighboring roads via graph topology and virtual sensor weights.</p>
+
+  <h2>2. Contribution 1: Live Automated $0 Sensing Pipeline &amp; Audited Beirut Dataset</h2>
+
+  <h3>2.1 Continuous Zero-Cost Automation &amp; Exact Monthly Runway</h3>
+  <p>Rather than treating our Nov 24–28 export as a static one-off file, Contribution 1 is a <strong>live, automated
+      urban telemetry pipeline running continuously at $0/month</strong>. An external scheduler
+    (<code>cron-job.org</code>, Asia/Beirut timezone) dispatches
+    <code>.github/workflows/collect_beirut_corridors.yml</code> <strong>26 times every day</strong> (every 30 min during
+    morning 06:37–09:37 and evening 15:37–20:37 rush hours, hourly from 07:07 to 19:07, plus 00:07, 03:07, and 22:07
+    overnight free-flow anchors), pushing each round automatically to the <code>data-collection</code> branch in 1.44 s
+    median wall time with zero dedicated servers.</p>
   <ul>
-    <li><strong>Stage A (Where to Probe):</strong> Stratified greedy multi-waypoint corridors capture <strong>65.63%</strong> of Greater Beirut's arterial network (<code>407.29 km</code> deduplicated coverage) in <code>61</code> API calls per cycle&mdash;<strong>54.7&times;</strong> more road per call than naive edge probing (<code>7.45 km</code>) while halving route overlap vs. greedy direct endpoints (<code>19.83%</code> vs. <code>40.25%</code>).</li>
-    <li><strong>Stage B (When to Probe):</strong> Evaluated strictly chronologically on held-out Friday rush + Saturday weekend traffic (<code>61,508</code> examples), a calibrated <code>hist_gbdt__history</code> classifier reduces test Brier score by <strong>29.5%</strong> (<code>0.16793</code> vs. <code>0.23823</code> prior; <code>0.8419</code> val PR-AUC) and hits quality gates (&le;25% outdated, &le;20 s ETA MAE) at <strong>35% polling budget</strong> (<code>416.5</code> calls/day, <strong>$0/mo</strong> Mapbox free tier), outperforming <code>peak_hour</code> (75%) and reactive heuristics (50%).</li>
-    <li><strong>Stage C (Unmonitored Streets):</strong> Under strict 5-fold Leave-Spines-Out CV (<code>38,642</code> audited observations), directed upstream/downstream flow + Downtown Beirut topology + residual GBDT reaches <strong>4.01 km/h zero-shot Speed MAE</strong> (<code>R&sup2; = 0.4948</code>, <code>95.7%</code> tier &plusmn;1) and validates a <code>750 m</code> map extension onto <strong>3,249</strong> unmonitored arterial segments (<code>403.58 km</code> centerline). With a brief 2-day <em>Calibrated Virtual Sensor</em> setup tested across Thu&ndash;Sat (<code>25,626</code> observations), retired corridors predicted strictly from backbone sensors achieve <strong>2.60 km/h Speed MAE</strong> (<code>R&sup2; = 0.8047</code>, <code>0.893</code> F1) at <strong>$0/mo ongoing</strong>, clearly beating a clock-only baseline (<code>3.63 km/h</code>, <code>R&sup2; = 0.6055</code>) whose accuracy drops on weekend traffic.</li>
+    <li><strong>Indefinite Full-Fleet Runway ($0/month):</strong> Mapbox Directions
+      (<code>mapbox/driving-traffic</code>) grants <strong>100,000 free requests per billing month</strong>, counting
+      each multi-waypoint corridor query (up to 25 waypoints) as 1 request. At 26 runs/day &times; 61 corridors =
+      <strong>1,586 requests/day</strong>, continuous unthrottled collection consumes <strong>47,580 requests/month
+        (47.6% of the free tier)</strong>—meaning the unthrottled pipeline can run 365 days/year at $0 (note: the GitHub
+      workflow currently sets a conservative safety cap <code>--max-monthly-requests 30000</code>, ~18.9 days/month,
+      which can be lifted to 50,000 while remaining 100% free).</li>
+    <li><strong>Indefinite Stage B Adaptive Runway (12.5% Quota):</strong> Deploying Stage B at 35% daily call budget
+      (416.5 requests/day) drops monthly usage to <strong>12,495 requests/month (12.5% of the free tier)</strong>,
+      leaving 87.5% free headroom—enough to monitor ~480 corridors indefinitely for $0/month.</li>
+    <li><strong>Indefinite Full-Fleet Runway ($0/month):</strong> Mapbox Directions
+      (<code>mapbox/driving-traffic</code>) grants <strong>100,000 free requests per billing month</strong>, counting
+      each multi-waypoint corridor query (up to 25 waypoints) as 1 request. On the live 26-run/day schedule (26 runs/day
+      &times; 61 corridors = <strong>1,586 requests/day</strong>), continuous unthrottled collection consumes
+      <strong>47,580 requests/month (47.6% of the free tier)</strong>—meaning the unthrottled pipeline can run 365
+      days/year at $0 (note: the GitHub workflow currently sets a conservative safety cap
+      <code>--max-monthly-requests 30000</code>, ~18.9 days/month, which can be lifted to 50,000 while remaining 100%
+      free).</li>
+    <li><strong>Indefinite Stage B Adaptive Runway (16.7% Quota on Real 26-Run/Day Base):</strong> Running Stage B at
+      35% of the live 26-run/day schedule (0.35 &times; 1,586 = <strong>555.1 requests/day</strong>) lowers monthly
+      demand to <strong>16,653 requests/month (16.7% of the free tier)</strong>, leaving 83.3% free headroom—enough to
+      monitor <strong>~366 corridors indefinitely for $0/month</strong>. <em>(Note: inside the Stage B offline replay
+        table, 100% budget averages 1,189.5 calls/day and 35% equals 416.5 calls/day only because the Fri–Sat test slice
+        ended at Saturday 13:07 after 13 runs instead of 26.)</em></li>
   </ul>
-</section>
 
-<table>
-  <caption>Table 1: Operational monitoring tiers enabled by our 3-stage framework (verified on Nov 24&ndash;28 data).</caption>
-  <thead>
-    <tr><th class="left">Monitoring Tier</th><th class="left">Verified Accuracy (Nov 24&ndash;28)</th><th class="left">Ongoing API Cost</th><th class="left">Recommended Role</th></tr>
-  </thead>
-  <tbody>
-    <tr><td class="left">Exhaustive Corridor Polling (100%)</td><td class="left">Direct live travel times every cycle</td><td class="left">1,190&ndash;1,464 calls/day ($307&ndash;$389/mo Pro)</td><td class="left">Short calibration setups &amp; ground-truth ceilings</td></tr>
-    <tr class="highlight"><td class="left">Stage B Adaptive ML (35% Budget)</td><td class="left">21.5% outdated, 12.5 s ETA MAE, 35.2 m delay</td><td class="left">416.5 calls/day ($0/mo Mapbox; $75/mo Pro)</td><td class="left">Permanent 61-corridor arterial backbone</td></tr>
-    <tr class="highlight"><td class="left">Stage C Calibrated Virtual Sensor</td><td class="left">2.60 km/h MAE, R&sup2; = 0.805, 99.2% tier &plusmn;1</td><td class="left">$0/mo ongoing (2-day setup probes only)</td><td class="left">Secondary roads correlated with live backbone</td></tr>
-    <tr><td class="left">Stage C Zero-Shot Graph Inference</td><td class="left">4.01 km/h MAE (3.92 &le;250 m), 95.7% tier &plusmn;1</td><td class="left">$0 setup, $0 ongoing</td><td class="left">Never-probed nearby arterials (&le;750 m)</td></tr>
-  </tbody>
-</table>
+  <h3>2.2 Where Mapbox Traffic Data Comes From (Verified Official Telemetry Specs)</h3>
+  <p>Because Beirut has no municipal loop detectors, reviewers naturally ask what sits behind Mapbox speeds. Per
+    official Mapbox Traffic Data documentation, Mapbox does not synthesize speeds from thin air: its live traffic engine
+    aggregates anonymous telemetry from <strong>over 45,000 iOS and Android applications</strong> representing
+    <strong>more than 700 million monthly active users (MAUs)</strong>, ingesting <strong>400+ billion live anonymous
+      location updates per month</strong> across <strong>300+ million driving miles every day</strong> and refreshing
+    speeds every 5 minutes across 30 billion road segments. Verified official Mapbox production customers and
+    data-ecosystem partners include <strong>Snapchat (Snap Map)</strong>, <strong>Strava</strong>,
+    <strong>Instacart</strong>, <strong>BMW (BMW Maps)</strong>, and <strong>Toyota</strong>. On our Beirut fleet,
+    ~36%–44% of weekday legs carry direct live probe annotations alongside typical historical speed curves, and we never
+    rely on raw volume claims vs. multi-month highway loop dumps like <code>METR-LA</code> (207 detectors &times; 34,272
+    timesteps over 4 months); our dataset's value is <strong>city scarcity, deterministic graph alignment, 03:00 AM
+      empirical calibration (&gt;95% of legs), geometry detour auditing, and live reproducibility</strong>.</p>
+  <p>Because Beirut has no municipal loop detectors, reviewers naturally ask what sits behind Mapbox speeds. Per
+    official Mapbox Traffic Data documentation, Mapbox aggregates anonymous telemetry from <strong>over 45,000 iOS and
+      Android applications</strong> representing <strong>more than 700 million monthly active users (MAUs)</strong>,
+    ingesting <strong>400+ billion live anonymous location updates per month</strong> across <strong>300+ million
+      driving miles every day</strong> and refreshing speeds every 5 minutes across 30 billion road segments. Verified
+    official Mapbox production customers and data-ecosystem partners include <strong>Snapchat (Snap Map)</strong>,
+    <strong>Strava</strong>, <strong>Instacart</strong>, <strong>BMW (BMW Maps)</strong>, and <strong>Toyota</strong>.
+    On our Beirut fleet, ~36%–44% of weekday legs carry direct live probe annotations alongside typical historical speed
+    curves, and we never rely on raw volume claims vs. multi-month highway loop dumps like <code>METR-LA</code> (207
+    detectors &times; 34,272 timesteps over 4 months); our dataset's value is <strong>city scarcity, deterministic graph
+      alignment, 03:00 AM empirical calibration (&gt;95% of legs), geometry detour auditing, and live
+      reproducibility</strong>.</p>
 
-<h2 class="sec">1. Problem Motivation and Differentiation from Google Maps</h2>
-<p>A foundational question for this capstone is how our system differs from consumer applications such as Google Maps or Waze. Consumer apps solve <em>closed driver navigation</em> supported by millions of background Android GPS traces, whereas Greater Beirut has zero open physical loop counters or traffic-camera speed feeds:</p>
-<ol>
-  <li><strong>No Open Data or Historical Observability:</strong> Consumer navigation maps do not permit researchers, urban planners, or municipalities to download historical corridor speeds, measure day-to-day congestion trends, or benchmark travel-time reliability. Automated UI scraping violates terms of service and fails behind anti-bot defenses.</li>
-  <li><strong>Prohibitive Segment-by-Segment Commercial Pricing:</strong> Official routing APIs bill per query. At Google Routes Pro pricing ($10 per 1,000 requests beyond 5,000/month free), querying <code>27,695</code> road segments hourly would cost tens of thousands of dollars per month. Even continuously polling our compressed <code>61</code> corridors across 26 daily time slots costs $307&ndash;$389/month on Google Pro.</li>
-  <li><strong>Black-Box Routing Detours:</strong> Without explicit polyline map-matching, commercial routing APIs quietly divert around blocked arteries onto residential detours, reporting misleadingly low durations for a broken highway.</li>
-</ol>
-<p>Rather than trying to compete with Google's crowdsourced phone fleet, our contribution is an <strong>open, reproducible, budget-constrained Virtual Sensor optimization framework</strong> answering three coupled questions: <em>where</em> to place probes, <em>when</em> to spend API refreshes, and <em>how far</em> measurements extend onto unmonitored streets.</p>
+  <table>
+    <thead>
+      <tr>
+        <th>Collection Day (61 Corridors / 433 Legs)</th>
+        <th class="num">Snapshots</th>
+        <th class="num">Leg Rows</th>
+        <th class="num">Mean Speed (km/h)</th>
+        <th class="num">Probe-Backed Share</th>
+      </tr>
+    </thead>
+    <tbody>
+      <tr>
+        <td>2026-11-24 (Tue)</td>
+        <td class="num">7</td>
+        <td class="num">3,031</td>
+        <td class="num">27.1</td>
+        <td class="num">43.8%</td>
+      </tr>
+      <tr>
+        <td>2026-11-25 (Wed)</td>
+        <td class="num">26</td>
+        <td class="num">11,258</td>
+        <td class="num">26.4</td>
+        <td class="num">36.8%</td>
+      </tr>
+      <tr>
+        <td>2026-11-26 (Thu)</td>
+        <td class="num">26</td>
+        <td class="num">11,258</td>
+        <td class="num">25.7</td>
+        <td class="num">38.3%</td>
+      </tr>
+      <tr>
+        <td>2026-11-27 (Fri)</td>
+        <td class="num">26</td>
+        <td class="num">11,258</td>
+        <td class="num">26.0</td>
+        <td class="num">37.9%</td>
+      </tr>
+      <tr>
+        <td>2026-11-28 (Sat, till 13:07)</td>
+        <td class="num">13</td>
+        <td class="num">5,629</td>
+        <td class="num">32.2</td>
+        <td class="num">30.3%</td>
+      </tr>
+      <tr class="highlight">
+        <td>Unified 61-Corridor Snapshot Freeze</td>
+        <td class="num">98</td>
+        <td class="num">42,434</td>
+        <td class="num">—</td>
+        <td class="num">91.06% usable (38,642 rows)</td>
+      </tr>
+    </tbody>
+  </table>
+  <p><em>All-time collector totals through Nov 28 13:07:</em> 124 total snapshots, 6,748 / 100,000 monthly Mapbox
+    requests used (6.75%, $0.00), 0 failed rows, 0 error runs, 104/124 weather-matched snapshots (0 rain snapshots
+    observed so far), 5.37% overall detour rate, and 2,727 diverted (6.43%) + 1,065 uncertain (2.51%) rows filtered by
+    <code>corridor_audit.py</code>.</p>
 
-<h2 class="sec">2. Network Modeling and Spatial Design Decisions</h2>
-<h3 class="subsec">2.1 Immutable GraphML Snapshot and Graph Integrity</h3>
-<p>We froze Greater Beirut's drivable OSM network into <code>beirut_graph.graphml</code> (SHA-256 <code>d1cc397e0fd2d66355636eef9ff1abcc9506de92425c70382da7b04f3af53cdf</code>), containing <code>27,695</code> directed edges (<code>3,485.11 km</code> total; <code>511.95 km</code> arterial across motorway, trunk, primary, secondary, and links). Any version mismatch between the frozen graph, corridor definitions, or route audit triggers an immediate hard failure.</p>
-<div class="decision-box">
-  <strong>Why Immutable Hashing &amp; Preserved Directed Multigraph Topology?</strong> Live OSM exports mutate way IDs frequently. Hashing the GraphML bytes guarantees that Stage A coverage, Stage B corridor durations, geometry audits, and Stage C Dijkstra lookups refer to identical physical segments. Furthermore, opposing carriageways and parallel service ramps remain distinct directed edges so bidirectional asymmetry (e.g., morning inbound jams vs. outbound free flow) is preserved accurately. For routing synthesis we restrict to the largest strongly connected component (<code>11,476</code> nodes; <code>2,213</code> arterial nodes), while keeping the full <code>3,485.11 km</code> graph in Stage A coverage denominators.
-</div>
+  <h3>2.3 Independent Cross-Check Against Simultaneous Google Maps Directions</h3>
+  <p>To confirm that Mapbox telemetry in Beirut reflects actual road conditions rather than platform-specific artifacts,
+    we executed paired live requests to Mapbox Directions (14:53:49 UTC) and Google Maps Directions via Apify (14:53:51
+    UTC, median <strong>2.3 s</strong> time gap, <strong>$0.0020</strong> total cost) across 10 core Beirut corridors on
+    Nov 28:</p>
+  <p>To confirm that Mapbox telemetry in Beirut reflects real road conditions rather than synthetic curve-fitting, we
+    executed paired live requests to Mapbox Directions (14:53:49 UTC) and Google Maps Directions via Apify (14:53:51
+    UTC, median <strong>2.3 s</strong> time gap, <strong>$0.0020</strong> total cost) across 10 core Beirut corridors on
+    Nov 28:</p>
+  <ul>
+    <li><strong>All 10 Corridors:</strong> Duration Pearson <em>r</em> = <strong>0.9764</strong>, Spearman &rho; =
+      <strong>0.9273</strong>, duration MAE = 150.9 s (12.79% MAPE), speed <em>r</em> = 0.9055, speed MAE = 6.42 km/h
+      (+6.42 km/h systematic Mapbox optimism).</li>
+    <li><strong>Route-Matched Subset (&le;15% path distance difference, 8/10 corridors):</strong> Duration Pearson
+      <em>r</em> = <strong>0.9860</strong> (&rho; = 0.9286), speed <em>r</em> = <strong>0.9293</strong>, speed MAE =
+      6.14 km/h.</li>
+    <li><strong>Per-Corridor Behavior:</strong> Tight speed agreement on urban arterials like Ring–Hamra Westbound (15.3
+      vs. 19.8 km/h) and Damascus Rd Eastbound (24.8 vs. 27.7 km/h) contrasts with two corridors where Google chose
+      alternate avenues (Achrafieh +20.7% distance; Mazraa +45.0% via Saeb Salam). Comparing polyline distance prevents
+      mistaking alternate paths for speed error, while normalizing against local 03:00 AM baselines cancels Mapbox's
+      steady speed optimism bias.</li>
+    <li><strong>All 10 Corridors:</strong> Duration Pearson <em>r</em> = <strong>0.9764</strong>, Spearman &rho; =
+      <strong>0.9273</strong>, duration MAE = 150.9 s (12.79% MAPE), speed <em>r</em> = 0.9055, speed MAE = 6.42 km/h.
+      On all 10/10 corridors, Mapbox is the <strong>slower, more conservative estimator</strong> (Google minus Mapbox =
+      &minus;150.9 s duration and +6.42 km/h speed).</li>
+    <li><strong>Route-Matched Subset (&le;15% path distance difference, 8/10 corridors):</strong> Duration Pearson
+      <em>r</em> = <strong>0.9860</strong> (&rho; = 0.9286), speed <em>r</em> = <strong>0.9293</strong>, speed MAE =
+      6.14 km/h (Google &minus; Mapbox = &minus;182.8 s duration and +6.14 km/h speed).</li>
+    <li><strong>Per-Corridor Behavior:</strong> Tight speed correlation holds across signalized arterials like
+      Ring–Hamra Westbound (Mapbox 15.3 vs. Google 19.8 km/h; 877 s vs. 677 s) and Damascus Rd Eastbound (24.8 vs. 27.7
+      km/h; 1,176 s vs. 1,109 s), while two corridors diverged in physical turn geometry (Achrafieh +20.7% distance;
+      Mazraa +45.0% via Saeb Salam). Auditing polyline distance separates route switches from speed differences, while
+      dividing durations by each leg's 03:00 AM Mapbox baseline cancels systematic scale differences between providers.
+    </li>
+  </ul>
 
-<h3 class="subsec">2.2 Engineering the 61 Multi-Waypoint Corridors (What We Chose &amp; Rejected)</h3>
-<ul>
-  <li><strong>Decision 1 &mdash; Edge-Midpoint Checkpoints + Exact Compass Bearings (vs. Intersection Snapping):</strong> Placing waypoints at road intersections causes routing APIs to snap arbitrarily onto perpendicular cross-streets or opposite lanes. Instead, every checkpoint sits strictly at the geometric midpoint of a directed OSM edge (median junction clearance <strong><code>83.3 m</code></strong>) paired with an integer compass bearing (0&deg;&ndash;359&deg;, 45&deg; tolerance). Across <code>42,434</code> live leg observations, this produced <strong>0 bearing fallbacks</strong>.</li>
-  <li><strong>Decision 2 &mdash; Prune Low-Probe Candidates After Live Audit:</strong> Starting from 30 manual backbone spines and 40 greedy candidates (70 total), live evening rush-hour inspection flagged 9 greedy routes with weak real-time probe telemetry (<code>live_probe_pct &lt; 15%</code> on tertiary or <code>&lt; 5%</code> on arterial streets). We pruned those 9 candidates and locked <code>beirut-corridors-v1-dbc5b29f58d6</code> at <strong>61 directed corridors</strong> (<code>433</code> legs, 3&ndash;7 intermediate checkpoints per route, <code>508.05 km</code> route length, <code>430.22 km</code> unique directed edges covered, <code>2,757</code> unique edges): <strong>30</strong> <code>backbone_v1</code> (15 bidirectional spines), <strong>22</strong> <code>arterial_greedy</code> (weighted motorway 1.6, trunk 1.5, primary 1.4, secondary 1.3, links 0.6), and <strong>9</strong> dense central <code>tertiary_greedy</code> connectors inside <code>URBAN_TERTIARY_BOX</code>, explicitly blacklisting residential alleys.</li>
-  <li><strong>Decision 3 &mdash; Freeze Configuration Once Collection Begins:</strong> We enforced a strict policy never to alter <code>config/beirut_corridors.json</code> mid-campaign so overnight baselines, audit records, and ML time series stay unbroken across all days.</li>
-</ul>
+  <figure>
+    <img src="../outputs/external_validation/mapbox_vs_google_validation.png" alt="Mapbox vs Google validation">
+    <figcaption>Figure 1: Simultaneous Mapbox vs. Google Maps Directions cross-check (2.3 s interval, $0.0020). Matched
+      routes correlate at <em>r</em> = 0.9860 while exposing a steady +6.14 km/h Mapbox speed optimism bias.
+    </figcaption>
+    <figcaption>Figure 1: Simultaneous Mapbox vs. Google Maps Directions cross-check (2.3 s interval, $0.0020). Matched
+      routes correlate at <em>r</em> = 0.9860 while showing that Mapbox systematically reports longer ETAs and slower
+      speeds than Google (by &minus;6.14 km/h on matched routes).</figcaption>
+  </figure>
 
-<h2 class="sec">3. Live Data Ingestion, Calibration, and Auditing Choices</h2>
-<h3 class="subsec">3.1 Collector Economics, Concurrency, and External Cron</h3>
-<ul>
-  <li><strong>Mapbox Driving-Traffic vs. Google Routes Pro / Apify:</strong> Both providers are supported in code, but Mapbox offers <code>100,000</code> free monthly requests with native congestion annotations and bearing filters, keeping automated 24/7 collection at <strong>$0.00</strong> (<code>6,748 / 100,000</code> calls used through Nov 28 = <code>6.75%</code>), while retaining Google Pro cost-projection formulas in Stage B benchmarks.</li>
-  <li><strong>5-Worker Concurrent Polling:</strong> Sequential execution of 61 routes adds multi-minute timestamp drift within a single snapshot. Running 5 concurrent Mapbox workers completes an entire 61-corridor city snapshot in a median of <strong>1.44 s</strong> (0.97&ndash;2.51 s across 124 runs, <code>0</code> errors).</li>
-  <li><strong><code>cron-job.org</code> Triggers vs. Native GitHub Cron:</strong> Native GitHub cron schedules routinely delay runs by 15&ndash;60+ minutes. Triggering <code>workflow_dispatch</code> externally via <code>cron-job.org</code> across 26 precise <code>Asia/Beirut</code> slots/day delivered <code>124 / 124</code> zero-failure snapshots pushed atomically to <code>origin/data-collection</code>, paired with Open-Meteo weather telemetry (<code>104/124</code> OK; <code>0</code> rainy runs so far).</li>
-</ul>
+  <h2>3. Contribution 2: Stage A — Spatial Corridor Selection Under API Budgets</h2>
+  <p>Mapbox allows up to 25 waypoints per request at the same flat unit cost as a single origin-destination pair. Stage
+    A packs multi-waypoint arterial chains (5–7 waypoints median, 83.3 m median junction clearance) using greedy
+    submodular coverage over priority-weighted directed edges.</p>
 
-<h3 class="subsec">3.2 Empirical 03:00 AM Baselines and Polyline Route Auditing</h3>
-<p>Using static OSM speed limits distorts urban congestion ratios whenever true intersection/geometry flow differs from posted speed tags. We anchor each leg's free-flow baseline <code>baseline_ff_sec</code> to its observed overnight (<code>&lt;05:00</code> Beirut) median duration (&gt;95% of legs anchored; strictly historical within Stage B training partitions). Furthermore, to prevent routing detours from corrupting travel-time ground truth (<code>5.37%</code> raw <code>detour_flag</code> rate), <code>corridor_audit.py</code> decodes every returned polyline geometry and validates directed overlap and backtracking against the frozen graph: out of <code>42,434</code> live observations across <code>98</code> snapshots, <strong><code>38,642</code> (91.06%)</strong> audited clean as <code>usable</code>, while <code>2,727</code> (<code>6.43%</code>) were filtered as <code>diverted</code> and <code>1,065</code> (<code>2.51%</code>) as <code>uncertain</code>.</p>
+  <table>
+    <thead>
+      <tr>
+        <th>Selection Strategy (61 Calls)</th>
+        <th class="num">Weighted km</th>
+        <th class="num">Arterial Recall</th>
+        <th class="num">km / Call</th>
+        <th class="num">Redundancy (%)</th>
+        <th>Why It Wins or Fails</th>
+      </tr>
+    </thead>
+    <tbody>
+      <tr>
+        <td>Naive edge-by-edge</td>
+        <td class="num">7.45</td>
+        <td class="num">0.21%</td>
+        <td class="num">0.12</td>
+        <td class="num">~0%</td>
+        <td>Spends 1 request per ~120 m block</td>
+      </tr>
+      <tr>
+        <td>Random uniform O-D</td>
+        <td class="num">313.90</td>
+        <td class="num">44.43%</td>
+        <td class="num">5.15</td>
+        <td class="num">44.59%</td>
+        <td>Repeatedly duplicates central intersections</td>
+      </tr>
+      <tr>
+        <td>Random arterial O-D</td>
+        <td class="num">253.89</td>
+        <td class="num">46.28%</td>
+        <td class="num">4.16</td>
+        <td class="num">48.16%</td>
+        <td>Highest overlap around main bridges</td>
+      </tr>
+      <tr>
+        <td>Greedy arterial only</td>
+        <td class="num">373.92</td>
+        <td class="num">68.19%</td>
+        <td class="num">6.13</td>
+        <td class="num">40.25%</td>
+        <td>High recall, moderate access overlap</td>
+      </tr>
+      <tr>
+        <td>Greedy uniform + waypoints</td>
+        <td class="num">461.52</td>
+        <td class="num">66.57%</td>
+        <td class="num">7.57</td>
+        <td class="num">34.80%</td>
+        <td>Max raw km including noisy low-probe streets</td>
+      </tr>
+      <tr class="highlight">
+        <td>Production (<code>beirut_corridors.json</code>)</td>
+        <td class="num">407.29</td>
+        <td class="num">65.63%</td>
+        <td class="num">6.68</td>
+        <td class="num">19.83%</td>
+        <td>Pruned 9 dead candidates; halves overlap</td>
+      </tr>
+    </tbody>
+  </table>
 
-<table>
-  <caption>Table 2: Live 61-corridor dataset progression across Weekdays and Saturday Weekend (Nov 24&ndash;28).</caption>
-  <thead>
-    <tr><th class="left">Beirut Local Date</th><th>Snapshots</th><th>Leg Rows</th><th>Mean Live Speed (km/h)</th><th>Mean Probe Coverage</th></tr>
-  </thead>
-  <tbody>
-    <tr><td class="left">2026-11-24 (Tue, partial PM)</td><td>7</td><td>3,031</td><td>27.1</td><td>43.8%</td></tr>
-    <tr><td class="left">2026-11-25 (Wed)</td><td>26</td><td>11,258</td><td>26.4</td><td>36.8%</td></tr>
-    <tr><td class="left">2026-11-26 (Thu)</td><td>26</td><td>11,258</td><td>25.7</td><td>38.3%</td></tr>
-    <tr><td class="left">2026-11-27 (Fri)</td><td>26</td><td>11,258</td><td>26.0</td><td>37.9%</td></tr>
-    <tr class="highlight"><td class="left">2026-11-28 (Sat, through 13:07)</td><td>13</td><td>5,629</td><td>32.2</td><td>30.3%</td></tr>
-    <tr class="sep"><td class="left"><strong>Total (61-Corridor Campaign)</strong></td><td><strong>98</strong></td><td><strong>42,434</strong></td><td><strong>&mdash;</strong></td><td><strong>&mdash;</strong></td></tr>
-  </tbody>
-</table>
+  <p>Greedy submodular selection outperforms random baselines on 5/5 random seeds at every tested budget (+54.87 km at
+    10 calls, +103.82 km at 20 calls, +121.10 km at 30 calls). During evening rush-hour QA, we pruned 9 greedy
+    candidates whose probe-backed share fell below 5% (arterial) or 15% (tertiary), locking 61 clean corridors spanning
+    508.05 km total traversal and 430.22 km unique directed edge length (2,757 unique edges).</p>
 
-<h2 class="sec">4. Stage A: Spatial Coverage Benchmark</h2>
-<p>Before deploying live probes, Stage A tests query efficiency over virtual budgets <code>B &isin; {1, 5, 10, 20, 30, 40, 61}</code> across 5 random seeds (<code>11, 22, 33, 44, 55</code>) against the full <code>3,485.11 km</code> (<code>511.95 km</code> arterial) Beirut graph. Controlled waypoint ablation keeps identical endpoints while routing up to one seeded off-path guide within <code>750 m</code>. Greedy beats random on <strong>5/5 seeds</strong> at all mid-range budgets (<code>+54.87 km</code> at 10 calls, <code>+103.82 km</code> at 20 calls, <code>+121.10 km</code> at 30 calls), and our production <code>beirut_corridors.json</code> reaches <strong>65.63%</strong> arterial coverage with just <strong>19.83% overlap</strong> (vs. <code>40.25%</code> greedy arterial endpoints and <code>48.16%</code> random arterial endpoints).</p>
+  <figure>
+    <img src="../outputs/beirut_corridors/corridors_map.png" alt="Beirut 61 corridors map">
+    <figcaption>Figure 2: Final 61-corridor production layout (433 directed legs, 83.3 m median junction clearance)
+      overlaid on Beirut's 27,695-edge directed road network (SHA-256 <code>d1cc397e0f...</code>).</figcaption>
+  </figure>
 
-<table>
-  <caption>Table 3: Stage A spatial coverage efficiency across budgets B = 5 to 61 calls (5-seed mean).</caption>
-  <thead>
-    <tr><th class="left">Calls</th><th class="left">Strategy</th><th>Unique km</th><th>Arterial %</th><th>km/Call</th><th>Traversed km</th><th>Repeated km</th><th>Overlap %</th></tr>
-  </thead>
-  <tbody>
-    <tr><td class="left">5</td><td class="left">Naive single edge</td><td>0.70</td><td>0.01%</td><td>0.14</td><td>0.70</td><td>0.00</td><td>0.00%</td></tr>
-    <tr><td class="left">5</td><td class="left">Random &middot; uniform endpoints</td><td>47.78</td><td>7.81%</td><td>9.56</td><td>54.21</td><td>6.42</td><td>12.07%</td></tr>
-    <tr><td class="left">5</td><td class="left">Greedy &middot; arterial + waypoints</td><td>76.44</td><td>14.74%</td><td>15.29</td><td>76.56</td><td>0.11</td><td>0.15%</td></tr>
-    <tr class="sep"><td class="left">10</td><td class="left">Naive single edge</td><td>1.15</td><td>0.04%</td><td>0.12</td><td>1.15</td><td>0.00</td><td>0.00%</td></tr>
-    <tr><td class="left">10</td><td class="left">Random &middot; uniform endpoints</td><td>85.56</td><td>14.01%</td><td>8.56</td><td>101.35</td><td>15.79</td><td>15.70%</td></tr>
-    <tr><td class="left">10</td><td class="left">Greedy &middot; arterial + waypoints</td><td>141.74</td><td>27.08%</td><td>14.17</td><td>146.12</td><td>4.38</td><td>2.99%</td></tr>
-    <tr class="sep"><td class="left">20</td><td class="left">Naive single edge</td><td>2.51</td><td>0.09%</td><td>0.13</td><td>2.51</td><td>0.00</td><td>0.00%</td></tr>
-    <tr><td class="left">20</td><td class="left">Random &middot; uniform endpoints</td><td>136.19</td><td>21.29%</td><td>6.81</td><td>187.02</td><td>50.83</td><td>27.26%</td></tr>
-    <tr><td class="left">20</td><td class="left">Greedy &middot; uniform + waypoints</td><td>243.13</td><td>40.71%</td><td>12.16</td><td>274.37</td><td>31.24</td><td>11.39%</td></tr>
-    <tr class="sep"><td class="left">30</td><td class="left">Naive single edge</td><td>3.57</td><td>0.10%</td><td>0.12</td><td>3.57</td><td>0.00</td><td>0.00%</td></tr>
-    <tr><td class="left">30</td><td class="left">Random &middot; uniform endpoints</td><td>185.56</td><td>27.76%</td><td>6.19</td><td>282.45</td><td>96.89</td><td>34.21%</td></tr>
-    <tr><td class="left">30</td><td class="left">Greedy &middot; uniform + waypoints</td><td>314.29</td><td>50.25%</td><td>10.48</td><td>385.87</td><td>71.58</td><td>18.54%</td></tr>
-    <tr><td class="left">30</td><td class="left">Greedy &middot; production pool</td><td>264.47</td><td>48.93%</td><td>8.82</td><td>289.94</td><td>25.47</td><td>8.79%</td></tr>
-    <tr class="sep"><td class="left">61</td><td class="left">Naive single edge</td><td>7.45</td><td>0.21%</td><td>0.12</td><td>7.45</td><td>0.00</td><td>0.00%</td></tr>
-    <tr><td class="left">61</td><td class="left">Random &middot; uniform endpoints</td><td>313.90</td><td>44.43%</td><td>5.15</td><td>567.21</td><td>253.31</td><td>44.59%</td></tr>
-    <tr><td class="left">61</td><td class="left">Random &middot; arterial endpoints</td><td>253.89</td><td>46.28%</td><td>4.16</td><td>491.76</td><td>237.87</td><td>48.16%</td></tr>
-    <tr><td class="left">61</td><td class="left">Greedy &middot; arterial endpoints</td><td>373.92</td><td>68.19%</td><td>6.13</td><td>625.82</td><td>251.90</td><td>40.25%</td></tr>
-    <tr><td class="left">61</td><td class="left">Greedy &middot; uniform + waypoints</td><td>461.52</td><td>66.57%</td><td>7.57</td><td>708.14</td><td>246.62</td><td>34.80%</td></tr>
-    <tr class="highlight"><td class="left">61</td><td class="left">Production (<code>beirut_corridors.json</code>)</td><td>407.29</td><td>65.63%</td><td>6.68</td><td>508.05</td><td>100.76</td><td>19.83%</td></tr>
-  </tbody>
-</table>
-
-<figure>
-  <img class="single" src="../outputs/beirut_corridors/corridors_map.png" alt="Beirut 61 Corridors" style="max-height:245px;object-fit:contain;" />
-  <div class="fig-row" style="margin-top:8px;">
-    <img src="../outputs/spatial_coverage_benchmark/coverage_by_budget.png" alt="Coverage by budget" />
-    <img src="../outputs/spatial_coverage_benchmark/efficiency_by_budget.png" alt="Efficiency by budget" />
+  <div class="fig-grid">
+    <figure>
+      <img src="../outputs/spatial_coverage_benchmark/coverage_by_budget.png" alt="Coverage by budget">
+      <figcaption>Figure 3a: Arterial recall and weighted km from 5 to 61 API calls.</figcaption>
+    </figure>
+    <figure>
+      <img src="../outputs/spatial_coverage_benchmark/efficiency_by_budget.png" alt="Efficiency by budget">
+      <figcaption>Figure 3b: Marginal efficiency (km/call) and redundancy penalty.</figcaption>
+    </figure>
   </div>
-  <figcaption>Figure 1: Frozen 61-corridor network (top), Stage A spatial coverage growth (bottom left), and per-call efficiency (bottom right).</figcaption>
-</figure>
 
-<div class="page-break"></div>
-<h2 class="sec">5. Stage B: Adaptive ML Scheduling &amp; Replay (Nov 24&ndash;28)</h2>
-<h3 class="subsec">5.1 Design Rationale: Hybrid Hysteresis Labels &amp; Asynchronous Replay</h3>
-<p>Rather than wasting full API cycles during static hours, Stage B learns to predict which cached corridor readings have drifted materially from live conditions. To avoid false triggers from tiny 5 s GPS noise on short links, we engineered a <strong>hybrid hysteresis change label</strong> requiring both <code>|&Delta;duration| &ge; 15 s</code> and either <code>&ge;20%</code> relative change or a tier transition paired with <code>|&Delta;ratio| &ge; 0.18</code>. Filtering <code>3,792</code> detour rows leaves <code>148,509</code> causal training/evaluation examples (<code>38,237</code> targets) split strictly chronologically: <strong>Train</strong> = Nov 24&ndash;25 (<code>46,030</code> rows), <strong>Validation</strong> = Thu Nov 26 (<code>40,971</code> rows), <strong>Held-Out Test</strong> = Fri Nov 27 + Sat Nov 28 (<code>61,508</code> rows, <code>39.11%</code> positive rate). Replay credits API updates strictly at <code>available_at</code> and integrates ETA/outdated metrics continuously in Beirut wall-clock time.</p>
+  <h2>4. Contribution 3: Stage B — Adaptive ML Polling and Cost-Delay Trade-Offs</h2>
+  <p>Stage B predicts which corridors will shift speed/state materially before the next refresh across 148,509 decision
+    examples (38,237 distinct targets; 3,792 detour rows excluded), split strictly chronologically: Train Tue–Wed
+    (46,030 rows), Validation Thu (40,971 rows), and Held-Out Test Fri–Sat (61,508 rows, 39.11% positive rate).</p>
 
-<table>
-  <caption>Table 4: Full Stage B validation comparison across all 10 candidate models (Nov 24&ndash;28).</caption>
-  <thead>
-    <tr><th class="left">Candidate Model</th><th class="left">Family</th><th>Features</th><th>Train Brier</th><th>Val Brier</th><th>Val PR-AUC</th><th>Val Log Loss</th></tr>
-  </thead>
-  <tbody>
-    <tr><td class="left"><code>constant_prior</code></td><td class="left">Prior</td><td>0</td><td>0.23110</td><td>0.24220</td><td>0.4073</td><td>0.67753</td></tr>
-    <tr><td class="left"><code>logistic__core</code></td><td class="left">Logistic</td><td>9</td><td>0.18983</td><td>0.21354</td><td>0.6083</td><td>0.61760</td></tr>
-    <tr><td class="left"><code>random_forest__core</code></td><td class="left">Random Forest</td><td>9</td><td>0.15817</td><td>0.17318</td><td>0.7748</td><td>0.52217</td></tr>
-    <tr><td class="left"><code>hist_gbdt__core</code></td><td class="left">HistGBDT</td><td>9</td><td>0.14484</td><td>0.16277</td><td>0.7958</td><td>0.49366</td></tr>
-    <tr><td class="left"><code>logistic__history</code></td><td class="left">Logistic</td><td>13</td><td>0.18822</td><td>0.20788</td><td>0.6363</td><td>0.60215</td></tr>
-    <tr><td class="left"><code>random_forest__history</code></td><td class="left">Random Forest</td><td>13</td><td>0.15756</td><td>0.16481</td><td>0.7975</td><td>0.50244</td></tr>
-    <tr class="highlight"><td class="left"><code>hist_gbdt__history</code> (Selected)</td><td class="left">HistGBDT</td><td>13</td><td>0.13843</td><td>0.14326</td><td>0.8419</td><td>0.44383</td></tr>
-    <tr><td class="left"><code>logistic__weather</code></td><td class="left">Logistic</td><td>17</td><td>0.18824</td><td>0.20789</td><td>0.6362</td><td>0.60220</td></tr>
-    <tr><td class="left"><code>random_forest__weather</code></td><td class="left">Random Forest</td><td>17</td><td>0.15813</td><td>0.16546</td><td>0.7960</td><td>0.50429</td></tr>
-    <tr><td class="left"><code>hist_gbdt__weather</code></td><td class="left">HistGBDT</td><td>17</td><td>0.13868</td><td>0.14328</td><td>0.8421</td><td>0.44387</td></tr>
-  </tbody>
-</table>
+  <table>
+    <thead>
+      <tr>
+        <th>Candidate Model</th>
+        <th class="num">Features</th>
+        <th class="num">Val Brier</th>
+        <th class="num">Calibrated Brier</th>
+        <th class="num">Val PR-AUC</th>
+        <th class="num">Val Log Loss</th>
+      </tr>
+      <tr>
+        <th>Candidate Model</th>
+        <th class="num">Features</th>
+        <th class="num">Train Brier</th>
+        <th class="num">Val Brier</th>
+        <th class="num">Val PR-AUC</th>
+        <th class="num">Val Log Loss</th>
+      </tr>
+    </thead>
+    <tbody>
+      <tr>
+        <td><code>constant_prior</code></td>
+        <td class="num">0</td>
+        <td class="num">0.23110</td>
+        <td class="num">0.24220</td>
+        <td class="num">0.4073</td>
+        <td class="num">0.67753</td>
+      </tr>
+      <tr>
+        <td><code>logistic__core</code></td>
+        <td class="num">9</td>
+        <td class="num">0.18983</td>
+        <td class="num">0.21354</td>
+        <td class="num">0.6083</td>
+        <td class="num">0.61760</td>
+      </tr>
+      <tr>
+        <td><code>logistic__history</code></td>
+        <td class="num">13</td>
+        <td class="num">0.18822</td>
+        <td class="num">0.20788</td>
+        <td class="num">0.6363</td>
+        <td class="num">0.60215</td>
+      </tr>
+      <tr>
+        <td><code>random_forest__history</code></td>
+        <td class="num">13</td>
+        <td class="num">0.15756</td>
+        <td class="num">0.16481</td>
+        <td class="num">0.7975</td>
+        <td class="num">0.50244</td>
+      </tr>
+      <tr>
+        <td><code>hist_gbdt__core</code></td>
+        <td class="num">9</td>
+        <td class="num">0.14484</td>
+        <td class="num">0.16277</td>
+        <td class="num">0.7958</td>
+        <td class="num">0.49366</td>
+      </tr>
+      <tr class="highlight">
+        <td><code>hist_gbdt__history</code> (Selected)</td>
+        <td class="num">13</td>
+        <td class="num">0.13843</td>
+        <td class="num">0.14326</td>
+        <td class="num">0.8419</td>
+        <td class="num">0.44383</td>
+      </tr>
+      <tr>
+        <td><code>hist_gbdt__weather</code></td>
+        <td class="num">17</td>
+        <td class="num">0.13868</td>
+        <td class="num">0.14328</td>
+        <td class="num">0.8421</td>
+        <td class="num">0.44387</td>
+      </tr>
+    </tbody>
+  </table>
 
-<p>Selected <code>hist_gbdt__history</code> achieves <strong>0.16793</strong> Held-Out Fri+Sat Test Brier vs. <code>0.23823</code> prior (<strong>-29.5% Brier reduction</strong>; <code>0.7794</code> Test PR-AUC). Because no rain fell during Nov 24&ndash;28, weather features add virtually zero signal (<code>0.14328</code> vs. <code>0.14326</code>) and are correctly excluded by our parsimony rule. On the learning curve, 1 training day falls back to <code>constant_prior</code> (<code>0.23919</code> test Brier, <code>37.84%</code> outdated at 35% budget), while 2 days unlock <code>hist_gbdt__history</code> (<code>0.16793</code> test Brier, <code>21.50%</code> outdated at 35% budget vs. <code>27.91%</code> for <code>oldest_first</code>).</p>
+  <p>On the unseen Fri–Sat test set, <code>hist_gbdt__history</code> cuts Test Brier score from 0.23823
+    (<code>constant_prior</code>) to <strong>0.16793</strong> (raw 0.15908, PR-AUC 0.7794, log loss 0.48244). Open-Meteo
+    weather tied (0.13868 vs. 0.13843) because zero rainy snapshots occurred yet, so the parsimony rule excluded the 4
+    weather features cleanly.</p>
+  <p><code>hist_gbdt__history</code> cuts validation Brier score from <strong>0.2422 to 0.1433</strong> (40.8% relative
+    reduction) and holds <strong>0.16793</strong> Brier on the unseen Fri–Sat test set (vs. 0.23823
+    <code>constant_prior</code>; PR-AUC 0.7794, log loss 0.48244). Adding Open-Meteo weather tied validation Brier
+    (0.14328 vs. 0.14326) because zero rainy snapshots occurred yet, so the parsimony rule excluded the 4 weather
+    features cleanly.</p>
 
-<table>
-  <caption>Table 5: Stage B time-weighted policy replay across all 7 strategies &amp; budgets on Held-Out Fri&ndash;Sat (Nov 27&ndash;28).</caption>
-  <thead>
-    <tr><th>Budget</th><th class="left">Policy</th><th>Calls/Day</th><th>Google $/mo</th><th>Mapbox $/mo</th><th>Outdated</th><th>Unknown</th><th>ETA MAE</th><th>Detect Delay</th></tr>
-  </thead>
-  <tbody>
-    <tr><td>10%</td><td class="left"><code>random_fixed</code></td><td>119.0</td><td>$0.00</td><td>$0.00</td><td>56.1%</td><td>19.0%</td><td>38.7 s</td><td>142.9 m</td></tr>
-    <tr><td>10%</td><td class="left"><code>optimized_fixed</code></td><td>119.0</td><td>$0.00</td><td>$0.00</td><td>54.3%</td><td>17.2%</td><td>38.9 s</td><td>132.3 m</td></tr>
-    <tr><td>10%</td><td class="left"><code>peak_hour</code></td><td>119.0</td><td>$0.00</td><td>$0.00</td><td>57.6%</td><td>19.1%</td><td>41.9 s</td><td>138.2 m</td></tr>
-    <tr><td>10%</td><td class="left"><code>historical_change</code></td><td>119.0</td><td>$0.00</td><td>$0.00</td><td>56.8%</td><td>17.4%</td><td>40.9 s</td><td>141.6 m</td></tr>
-    <tr class="highlight"><td>10%</td><td class="left"><code>optimized_ml</code></td><td>119.0</td><td>$0.00</td><td>$0.00</td><td>54.0%</td><td>22.4%</td><td>32.6 s</td><td>100.2 m</td></tr>
-    <tr><td>10%</td><td class="left"><code>hindsight_oracle</code></td><td>119.0</td><td>$0.00</td><td>$0.00</td><td>50.4%</td><td>22.6%</td><td>30.7 s</td><td>97.9 m</td></tr>
-    <tr class="sep"><td>20%</td><td class="left"><code>random_fixed</code></td><td>238.0</td><td>$21.40</td><td>$0.00</td><td>38.4%</td><td>13.2%</td><td>22.6 s</td><td>82.8 m</td></tr>
-    <tr><td>20%</td><td class="left"><code>optimized_fixed</code></td><td>238.0</td><td>$21.40</td><td>$0.00</td><td>36.4%</td><td>11.7%</td><td>21.3 s</td><td>85.8 m</td></tr>
-    <tr><td>20%</td><td class="left"><code>peak_hour</code></td><td>238.0</td><td>$21.40</td><td>$0.00</td><td>43.1%</td><td>15.5%</td><td>26.7 s</td><td>90.6 m</td></tr>
-    <tr class="highlight"><td>20%</td><td class="left"><code>optimized_ml</code></td><td>238.0</td><td>$21.40</td><td>$0.00</td><td>36.7%</td><td>13.0%</td><td>21.0 s</td><td>67.0 m</td></tr>
-    <tr><td>20%</td><td class="left"><code>hindsight_oracle</code></td><td>238.0</td><td>$21.40</td><td>$0.00</td><td>31.5%</td><td>12.8%</td><td>18.8 s</td><td>58.9 m</td></tr>
-    <tr class="sep"><td>35%</td><td class="left"><code>random_fixed</code></td><td>416.5</td><td>$74.95</td><td>$0.00</td><td>23.3%</td><td>8.4%</td><td>12.7 s</td><td>44.4 m</td></tr>
-    <tr><td>35%</td><td class="left"><code>optimized_fixed</code></td><td>416.5</td><td>$74.95</td><td>$0.00</td><td>21.3%</td><td>6.8%</td><td>12.6 s</td><td>43.3 m</td></tr>
-    <tr><td>35%</td><td class="left"><code>peak_hour</code></td><td>416.5</td><td>$74.95</td><td>$0.00</td><td>33.6%</td><td>12.4%</td><td>18.6 s</td><td>59.2 m</td></tr>
-    <tr><td>35%</td><td class="left"><code>optimized_oldest_first</code></td><td>416.5</td><td>$74.95</td><td>$0.00</td><td>27.9%</td><td>6.5%</td><td>17.1 s</td><td>60.3 m</td></tr>
-    <tr><td>35%</td><td class="left"><code>historical_change</code></td><td>416.5</td><td>$74.95</td><td>$0.00</td><td>27.7%</td><td>6.5%</td><td>16.7 s</td><td>61.7 m</td></tr>
-    <tr class="highlight"><td>35%</td><td class="left"><code>optimized_ml</code></td><td>416.5</td><td>$74.95</td><td>$0.00</td><td>21.5%</td><td>6.9%</td><td>12.5 s</td><td>35.2 m</td></tr>
-    <tr><td>35%</td><td class="left"><code>hindsight_oracle</code></td><td>416.5</td><td>$74.95</td><td>$0.00</td><td>16.2%</td><td>6.7%</td><td>10.5 s</td><td>30.8 m</td></tr>
-    <tr class="sep"><td>50%</td><td class="left"><code>optimized_fixed</code> / <code>optimized_ml</code></td><td>594.5</td><td>$128.35</td><td>$0.00</td><td>11.5% / 12.5%</td><td>3.6% / 3.4%</td><td>7.6 s / 7.8 s</td><td>22.6 / 26.3 m</td></tr>
-    <tr><td>50%</td><td class="left"><code>historical_change</code> / <code>peak_hour</code></td><td>594.5</td><td>$128.35</td><td>$0.00</td><td>16.9% / 25.4%</td><td>3.3% / 9.8%</td><td>10.5 s / 13.5 s</td><td>39.2 / 41.6 m</td></tr>
-    <tr><td>75%</td><td class="left"><code>optimized_ml</code> / <code>optimized_fixed</code></td><td>892.5</td><td>$217.75</td><td>$0.00</td><td><strong>4.1%</strong> / 5.5%</td><td>1.3% / 1.3%</td><td><strong>2.8 s</strong> / 3.8 s</td><td><strong>9.3 m</strong> / 10.5 m</td></tr>
-    <tr><td>100%</td><td class="left">Exhaustive Polling Ceiling</td><td>1,189.5</td><td>$306.85</td><td>$0.00</td><td>0.0%</td><td>0.0%</td><td>0.0 s</td><td>0.0 m</td></tr>
-  </tbody>
-</table>
+  <table>
+    <thead>
+      <tr>
+        <th>Policy @ 35% Quota (416.5 calls/day)</th>
+        <th class="num">Outdated (%)</th>
+        <th class="num">Delay MAE (s)</th>
+        <th class="num">Total Excess Delay</th>
+        <th>Meets &le;25% SLA?</th>
+      </tr>
+      <tr>
+        <th>Policy @ 35% Replay Quota (416.5 calls/d on Fri–half Sat)</th>
+        <th class="num">Outdated (%)</th>
+        <th class="num">ETA MAE (s)</th>
+        <th class="num">Mean Detection Delay (min)</th>
+        <th>Meets &le;25% SLA? (Interpolated Crossing)</th>
+      </tr>
+    </thead>
+    <tbody>
+      <tr>
+        <td><code>peak_hour</code> heuristic</td>
+        <td class="num">33.6%</td>
+        <td class="num">18.6 s</td>
+        <td class="num">59.2 min</td>
+        <td>No (fails until 75%)</td>
+      </tr>
+      <tr>
+        <td><code>oldest_first</code> heuristic</td>
+        <td class="num">27.9%</td>
+        <td class="num">17.1 s</td>
+        <td class="num">60.3 min</td>
+        <td>No (fails until 50%)</td>
+      </tr>
+      <tr>
+        <td><code>historical_change</code> heuristic</td>
+        <td class="num">27.7%</td>
+        <td class="num">16.7 s</td>
+        <td class="num">61.7 min</td>
+        <td>No (fails until 50%)</td>
+      </tr>
+      <tr>
+        <td><code>peak_hour</code> heuristic</td>
+        <td class="num">33.6%</td>
+        <td class="num">18.6 s</td>
+        <td class="num">59.2 min</td>
+        <td>No (~603 calls/d; ML saves ~38%)</td>
+      </tr>
+      <tr>
+        <td><code>oldest_first</code> heuristic</td>
+        <td class="num">27.9%</td>
+        <td class="num">17.1 s</td>
+        <td class="num">60.3 min</td>
+        <td>No (~466 calls/d; ML saves ~19%)</td>
+      </tr>
+      <tr>
+        <td><code>historical_change</code> heuristic</td>
+        <td class="num">27.7%</td>
+        <td class="num">16.7 s</td>
+        <td class="num">61.7 min</td>
+        <td>No (~461 calls/d; ML saves ~18.5%)</td>
+      </tr>
+      <tr>
+        <td><code>random_fixed</code></td>
+        <td class="num">23.3%</td>
+        <td class="num">12.7 s</td>
+        <td class="num">44.4 min</td>
+        <td>Yes</td>
+      </tr>
+      <tr>
+        <td><code>optimized_fixed</code></td>
+        <td class="num"><strong>21.3%</strong></td>
+        <td class="num">12.6 s</td>
+        <td class="num">43.3 min</td>
+        <td>Yes</td>
+      </tr>
+      <tr class="highlight">
+        <td><code>optimized_ml</code> (<code>HistGBDT</code>)</td>
+        <td class="num"><strong>21.5%</strong></td>
+        <td class="num"><strong>12.5 s</strong></td>
+        <td class="num"><strong>35.2 min</strong></td>
+        <td><strong>Yes (-18.7% delay mins vs fixed)</strong></td>
+      </tr>
+      <tr>
+        <td><code>optimized_fixed</code></td>
+        <td class="num"><strong>21.3%</strong></td>
+        <td class="num">12.6 s</td>
+        <td class="num">43.3 min</td>
+        <td>Yes (~373 calls/d)</td>
+      </tr>
+      <tr class="highlight">
+        <td><code>optimized_ml</code> (<code>HistGBDT</code>)</td>
+        <td class="num"><strong>21.5%</strong></td>
+        <td class="num"><strong>12.5 s</strong></td>
+        <td class="num"><strong>35.2 min</strong></td>
+        <td><strong>Yes (~376 calls/d; 18.7% faster detection)</strong></td>
+      </tr>
+      <tr>
+        <td><code>hindsight_oracle</code> (upper bound)</td>
+        <td class="num">16.2%</td>
+        <td class="num">10.5 s</td>
+        <td class="num">30.8 min</td>
+        <td>Theoretical ceiling</td>
+      </tr>
+    </tbody>
+  </table>
 
-<figure>
-  <div class="fig-row-3">
-    <img src="../outputs/corridor_study_nov28/model_calibration.png" alt="Model calibration" />
-    <img src="../outputs/corridor_study_nov28/budget_tradeoff.png" alt="Budget tradeoff" />
-    <img src="../outputs/corridor_study_nov28/learning_curve.png" alt="Learning curve" />
+  <p>At 35% quota ($0 Mapbox vs. $74.95/mo Google), <code>optimized_ml</code> (21.5%) essentially ties
+    <code>optimized_fixed</code> (21.3%) on raw outdated count because only 2 training days precede a Saturday test day
+    with shifted morning traffic. Yet both beat every classical heuristic by 6–12 percentage points (saving <strong>30%
+      of required API calls</strong> to meet the 25% SLA), and ML cuts total excess delay minutes by
+    <strong>18.7%</strong> (35.2 vs. 43.3 min) by prioritizing severe slowdowns first. The learning curve drops steeply
+    from 37.84% outdated error with 1 training day to 21.5% with 2 days.</p>
+  <p>On the continuous interpolated policy curve at the 25.0% outdated threshold, <code>optimized_ml</code> crosses at
+    <strong>~376 calls/day</strong>—virtually tied with static <code>optimized_fixed</code> (~373 calls/day) given only
+    2 training days before a Saturday shift, while saving <strong>~19% fewer calls</strong> than
+    <code>oldest_first</code> (~466) and <code>historical_change</code> (~461), and <strong>~38% fewer calls</strong>
+    than <code>peak_hour</code> (~603). At the 35% tested grid point (equivalent to 555.1 calls/day = 16.7% of Mapbox's
+    monthly free tier on a full 26-run/day schedule, or 416.5 calls/day in the Fri–half-Sat replay), ML achieves
+    <strong>18.7% faster mean change detection</strong> (35.2 vs. 43.3 min) by prioritizing corridors with larger
+    traffic swings first. The learning curve drops steeply from 37.84% outdated error with 1 training day to 21.5% with
+    2 days.</p>
+
+  <div class="fig-grid">
+    <figure>
+      <img src="../outputs/corridor_study_nov28/budget_tradeoff.png" alt="Budget tradeoff">
+      <figcaption>Figure 4a: Outdated-state curve across 10%–100% API budgets.</figcaption>
+    </figure>
+    <figure>
+      <img src="../outputs/corridor_study_nov28/learning_curve.png" alt="Learning curve">
+      <figcaption>Figure 4b: Learning curve from 1 to 2 training days.</figcaption>
+    </figure>
   </div>
-  <figcaption>Figure 2: Stage B probability calibration (left), policy tradeoff frontier (center), and training horizon learning curve (right).</figcaption>
-</figure>
 
-<h2 class="sec">6. Stage C: Spatial Traffic Inference &amp; Virtual Sensors</h2>
-<h3 class="subsec">6.1 Why Unvalidated Street Coloring Was Rejected &amp; How v1 Evolved into v2</h3>
-<p>Even with <code>65.63%</code> arterial coverage, <code>14,504</code> remaining road segments in Greater Beirut have no live probe. Rather than displaying unverified heuristic guesses on side streets, we designed a strict <strong>Leave-Spines-Out GroupKFold CV</strong> protocol hiding 20% of corridor spines (both directions together so opposite lanes cannot leak). When our initial Stage C v1 (undirected Graph-IDW + raw GBDT) suffered a <code>&gt;1,500 m</code> degradation (<code>0.3194</code> MAE vs. <code>0.2859</code> citywide), we upgraded Stage C to v2 with three targeted improvements:</p>
-<ul>
-  <li><strong>Directed Upstream &amp; Downstream Queue Propagation:</strong> Forward/reverse multi-source Dijkstra up to <code>2,500 m</code> separates upstream queues from downstream recovery.</li>
-  <li><strong>Static Beirut CBD Topology:</strong> Distance to Downtown Beirut (<code>35.5048, 33.8968</code>), inbound-to-CBD heading alignment (separating AM inbound vs. PM outbound peaks), junction density/km, and free-flow speed (24 total features).</li>
-  <li><strong>Residual Boosting over Graph-IDW:</strong> Training GBDT on residuals <code>y - graph_idw</code> preserves Graph-IDW's smooth haversine fallback on sparse outer streets, fixing the <code>&gt;1,500 m</code> failure (<code>0.2376</code> MAE vs. <code>0.2587</code> citywide) and lifting zero-shot $R^2$ to <strong>0.4948</strong> (<strong>4.01 km/h Speed MAE</strong>, <strong>95.7% Tier &plusmn;1</strong>).</li>
-</ul>
+  <div class="page-break"></div>
 
-<table>
-  <caption>Table 6: Stage C zero-shot Leave-Spines-Out CV, distance decay, and spine-density ablation (38,642 obs).</caption>
-  <thead>
-    <tr><th class="left">Experiment / Radius</th><th class="left">Model</th><th>Obs / Seeds</th><th>Delay MAE</th><th>R&sup2;</th><th>Speed MAE</th><th>Tier &plusmn;1</th><th>Cong. F1</th></tr>
-  </thead>
-  <tbody>
-    <tr><td class="left">Overall 5-Fold CV</td><td class="left"><code>citywide_mean</code></td><td>38,642</td><td>0.2972</td><td>0.2922</td><td>4.77 kph</td><td>93.1%</td><td>0.744</td></tr>
-    <tr><td class="left">Overall 5-Fold CV</td><td class="left"><code>graph_idw</code></td><td>38,642</td><td>0.2649</td><td>0.4056</td><td>4.27 kph</td><td>93.9%</td><td>0.774</td></tr>
-    <tr class="highlight"><td class="left">Overall 5-Fold CV</td><td class="left"><code>spatial_gbdt</code> (Residual)</td><td>38,642</td><td>0.2461</td><td>0.4948</td><td>4.01 kph</td><td>95.7%</td><td>0.787</td></tr>
-    <tr class="sep"><td class="left">0&ndash;250 m Bucket</td><td class="left"><code>citywide_mean</code> / <code>spatial_gbdt</code></td><td>33,063</td><td>0.2985 / <strong>0.2449</strong></td><td>0.299 / <strong>0.511</strong></td><td>4.76 / <strong>3.92</strong></td><td>93.5 / <strong>96.2%</strong></td><td>0.758 / <strong>0.804</strong></td></tr>
-    <tr><td class="left">250&ndash;750 m Bucket</td><td class="left"><code>citywide_mean</code> / <code>spatial_gbdt</code></td><td>3,734</td><td>0.3058 / <strong>0.2525</strong></td><td>0.059 / <strong>0.280</strong></td><td>4.96 / <strong>4.45</strong></td><td>89.3 / <strong>92.8%</strong></td><td>0.585 / <strong>0.618</strong></td></tr>
-    <tr><td class="left">750&ndash;1,500 m Bucket</td><td class="left"><code>citywide_mean</code> / <code>graph_idw</code> / <code>gbdt</code></td><td>769</td><td>0.252 / 0.232 / 0.282</td><td>&mdash;</td><td>5.30 / 5.15 / 5.98</td><td>92.5 / 90.2 / 90.0%</td><td>0.817 / 0.821 / 0.789</td></tr>
-    <tr><td class="left">&gt;1,500 m Bucket</td><td class="left"><code>citywide_mean</code> / <code>graph_idw</code> / <code>gbdt</code></td><td>1,076</td><td>0.259 / <strong>0.168</strong> / 0.238</td><td>&mdash;</td><td>4.06 / <strong>2.75</strong> / 3.77</td><td>94.0 / 98.2 / 95.7%</td><td>0.727 / 0.853 / 0.684</td></tr>
-    <tr class="sep"><td class="left">Density: 25% Spines (12)</td><td class="left"><code>graph_idw</code> vs. <code>citywide</code></td><td>3 seeds</td><td>0.3056 vs. <strong>0.2953</strong></td><td>&mdash;</td><td>4.77 kph</td><td>91.5%</td><td>&mdash;</td></tr>
-    <tr><td class="left">Density: 50% / 75% / 80%</td><td class="left"><code>graph_idw</code> (vs. <code>citywide</code>)</td><td>3 seeds</td><td><strong>0.266 / 0.260 / 0.246</strong></td><td>&mdash;</td><td>4.17 / 3.85 / 3.85</td><td>93.7 / 94.5 / 94.5%</td><td>&mdash;</td></tr>
-  </tbody>
-</table>
+  <h2>5. Contribution 4: Stage C — Spatial Graph Inference and Virtual Sensors</h2>
 
-<h3 class="subsec">6.2 Validated Calibrated Virtual Sensors ($0/mo Ongoing)</h3>
-<p>To test expanding coverage onto secondary corridors for zero recurring fees, held-out corridors are calibrated solely on Nov 24&ndash;25 (<code>33</code> snapshots), <strong>retired permanently</strong>, and predicted across Nov 26&ndash;28 (<code>65</code> snapshots, <code>25,626</code> observations spanning Thu, Fri, and Sat morning) using only live permanent backbone sensors. As shown in Table 7, adding explicit clock-only vs. sensors-only ablations proved decisive: <code>calibrated_time_only</code> dropped from <code>R&sup2; = 0.692</code> (weekday) to <code>0.6055</code> (<code>3.63 km/h</code> MAE) on Saturday, while <code>calibrated_sensors_only_ridge</code> (zero time features) held strong at <strong><code>R&sup2; = 0.7873</code> (<code>2.73 km/h</code>)</strong> and combined Ridge calibration reached <strong><code>R&sup2; = 0.8047</code> (<code>2.60 km/h</code> MAE, 99.2% tier &plusmn;1, 0.893 F1)</strong>.</p>
+  <h3>5.1 Zero-Shot 5-Fold Leave-Spines-Out Graph Inference</h3>
+  <p>Stage C estimates delay ratios (<code>speed / free_flow</code>) on unmonitored arterials across 98 unified
+    snapshots (38,642 usable rows, 46 corridor spines, 405 active legs) using 5-fold Leave-Spines-Out cross-validation
+    so entire physical axes are held out together.</p>
+  <p>Stage C estimates delay ratios (<code>duration / free_flow_duration</code>) on unmonitored arterials across 98
+    unified snapshots (38,642 usable rows, 46 corridor spines, 405 active legs) using 5-fold Leave-Spines-Out
+    cross-validation so entire physical axes are held out together.</p>
 
-<table>
-  <caption>Table 7: Calibrated Virtual Sensor transfer results across Held-Out Thu&ndash;Sat (Nov 26&ndash;28, 25,626 obs).</caption>
-  <thead>
-    <tr><th class="left">Approach</th><th>Delay MAE</th><th>RMSE</th><th>R&sup2;</th><th>Speed MAE</th><th>Exact Tier</th><th>Tier &plusmn;1</th><th>Cong. F1</th></tr>
-  </thead>
-  <tbody>
-    <tr><td class="left"><code>zero_shot_citywide</code></td><td>0.2918</td><td>0.4326</td><td>0.3181</td><td>4.66 kph</td><td>51.0%</td><td>93.6%</td><td>0.752</td></tr>
-    <tr><td class="left"><code>zero_shot_graph_idw</code></td><td>0.2605</td><td>0.3976</td><td>0.4240</td><td>4.17 kph</td><td>56.6%</td><td>94.3%</td><td>0.780</td></tr>
-    <tr><td class="left"><code>zero_shot_spatial_gbdt</code></td><td>0.2490</td><td>0.3760</td><td>0.4851</td><td>4.09 kph</td><td>57.0%</td><td>95.6%</td><td>0.790</td></tr>
-    <tr><td class="left"><code>calibrated_time_only</code> (Clock Only &mdash; Cracks Sat.)</td><td>0.2116</td><td>0.3291</td><td>0.6055</td><td>3.63 kph</td><td>61.9%</td><td>94.8%</td><td>0.816</td></tr>
-    <tr><td class="left"><code>calibrated_bias_idw</code></td><td>0.2410</td><td>0.3448</td><td>0.5669</td><td>4.16 kph</td><td>54.0%</td><td>95.0%</td><td>0.786</td></tr>
-    <tr><td class="left"><code>calibrated_sensors_only_ridge</code> (Zero Clock)</td><td>0.1552</td><td>0.2416</td><td>0.7873</td><td>2.73 kph</td><td>69.2%</td><td>99.2%</td><td>0.884</td></tr>
-    <tr class="highlight"><td class="left"><code>calibrated_virtual_sensor_ridge</code> (Live + Time)</td><td>0.1472</td><td>0.2315</td><td>0.8047</td><td>2.60 kph</td><td>71.5%</td><td>99.2%</td><td>0.893</td></tr>
-  </tbody>
-</table>
+  <table>
+    <thead>
+      <tr>
+        <th>Zero-Shot Method</th>
+        <th class="num">Ratio MAE</th>
+        <th class="num">RMSE</th>
+        <th class="num"><em>R</em><sup>2</sup></th>
+        <th class="num">Speed MAE</th>
+        <th class="num">&plusmn;1 Class Acc</th>
+        <th class="num">Congested F1</th>
+      </tr>
+    </thead>
+    <tbody>
+      <tr>
+        <td><code>citywide_mean</code> (non-graph)</td>
+        <td class="num">0.2972</td>
+        <td class="num">0.4329</td>
+        <td class="num">0.2922</td>
+        <td class="num">4.77 km/h</td>
+        <td class="num">93.1%</td>
+        <td class="num">0.744</td>
+      </tr>
+      <tr>
+        <td><code>class_mean</code> (non-graph)</td>
+        <td class="num">0.2965</td>
+        <td class="num">0.4344</td>
+        <td class="num">0.2871</td>
+        <td class="num">4.72 km/h</td>
+        <td class="num">92.7%</td>
+        <td class="num">0.732</td>
+      </tr>
+      <tr>
+        <td><code>graph_idw</code> (directed shortest path)</td>
+        <td class="num">0.2649</td>
+        <td class="num">0.3967</td>
+        <td class="num">0.4056</td>
+        <td class="num">4.27 km/h</td>
+        <td class="num">93.9%</td>
+        <td class="num">0.774</td>
+      </tr>
+      <tr class="highlight">
+        <td><code>spatial_gbdt</code> (Residual Graph ML)</td>
+        <td class="num">0.2461</td>
+        <td class="num">0.3657</td>
+        <td class="num">0.4948</td>
+        <td class="num">4.01 km/h</td>
+        <td class="num">95.7%</td>
+        <td class="num">0.787</td>
+      </tr>
+    </tbody>
+  </table>
 
-<figure>
-  <img class="single" src="../outputs/spatial_inference/spatial_inference_comparison.png" alt="Stage C spatial inference" />
-  <figcaption>Figure 3: Stage C zero-shot Leave-Spines-Out MAE (left), error decay vs. nearest probe (center), and Thu&ndash;Sat Virtual Sensor ablation (right).</figcaption>
-</figure>
+  <p>Reformulating <code>spatial_gbdt</code> to predict <em>residuals over <code>graph_idw</code></em> eliminated the
+    long-range overfitting seen in direct tree fitting (&gt;1,500 m MAE improved from 0.3194 to 0.2376 vs. 0.2587
+    citywide) and established a validated <strong>750 m live operational radius</strong> expanding map awareness to
+    3,249 nearby arterial segments (403.58 km centerline). Spine-density ablation shows 50% active spines (MAE 0.2664)
+    already beat the citywide mean (0.2860), tapering around 75%–80% (0.2596 &rarr; 0.2464).</p>
 
-<h2 class="sec">7. Map Viewer, Contributions, and Assessment</h2>
-<h3 class="subsec">7.1 Interactive Leaflet Viewer &amp; Automated Tests</h3>
-<p><code>corridor_map_export.py</code> generates an interactive viewer (<code>outputs/beirut_corridor_map/index.html</code>) attaching compact top-3 static spatial kernel weights inside <code>unmonitored_roads.geojson</code> (<code>4.21 MB</code> across <code>14,504</code> unmonitored segments) so browser JavaScript computes inferred delay ratios client-side during timeline scrubbing across all <code>98</code> snapshots. Visual distinction stays rigorous: solid <code>4.4 px</code> corridors represent live probes; <code>2.6 px</code> <strong>dashed lines</strong> represent Stage C inferred arterials inside the validated <code>750 m</code> radius (<code>3,249</code> segments, <code>403.58 km</code> centerline); distant arterials and residential alleys remain explicitly grey (<em>Unknown</em>). End-to-end correctness is verified by unit tests covering GraphML hashing, midpoint/bearing collector mechanics, concurrent execution, leakage-free 03:00 AM baselines, polyline geometry auditing, and Leave-Spines-Out fold isolation (<code>test_corridor_pipeline.py</code>, <code>test_corridor_study.py</code>, <code>test_spatial_inference.py</code>; 28 test modules in <code>tests/</code>).</p>
+  <h3>5.2 Calibrated Virtual Sensors (Retiring Redundant Corridors)</h3>
+  <p>Calibrating lightweight neighbor Ridge weights on Tue–Wed (33 snapshots) and turning target spines OFF across
+    Thu–Sat (65 snapshots, 25,626 rows) shows that live neighbor sensors hold steady through Saturday's schedule shift
+    whereas clock-only baselines degrade.</p>
 
-<h3 class="subsec">7.2 Team Contributions</h3>
-<ul>
-  <li><strong>Alex Chbib:</strong> Immutable GraphML network builder (<code>build_beirut_network.py</code>); 61-corridor stratified multi-waypoint generator and live pruning (<code>beirut_corridors.py</code>); concurrent Mapbox/Apify + Open-Meteo collector and <code>cron-job.org</code> automation (<code>corridor_collector.py</code>); Dark/Light Leaflet viewer (<code>corridor_map_export.py</code>); <code>hindsight_oracle</code> ceiling and 100k quota modeling (<code>corridor_study.py</code>); Stage C spatial inference and virtual-sensor transfer framework (<code>spatial_inference.py</code>).</li>
-  <li><strong>Sarmad Osman:</strong> Foundational traffic-sensing and graph-replay modules (<code>graph_replay.py</code>, <code>optimize_routes.py</code>, <code>train_collected.py</code>); real-data polyline route-geometry auditor (<code>corridor_audit.py</code>); audited corridor-level Stage B ML training, <code>peak_hour</code> / <code>historical_change</code> heuristics, learning curves, and unit tests (<code>corridor_study.py</code>, <code>test_corridor_study.py</code>).</li>
-  <li><strong>Raymond Masri:</strong> Stage A offline spatial coverage benchmark and paired waypoint isolation experiments (<code>spatial_coverage_benchmark.py</code>, <code>spatial_coverage_waypoints.py</code>), quantifying greedy vs. random scaling, overlap rates, and marginal yield per API call.</li>
-  <li><strong>Ricardo Ghossoub:</strong> Capstone project team collaborator contributing to problem formulation, design discussions, and final project deliverables. <em>(Verified git commit logs record authored commits under Alex Chbib, Sarmad Osman, and Raymond Masri.)</em></li>
-</ul>
+  <table>
+    <thead>
+      <tr>
+        <th>Virtual Sensor Method (Target OFF Thu–Sat)</th>
+        <th class="num">Ratio MAE</th>
+        <th class="num"><em>R</em><sup>2</sup></th>
+        <th class="num">Speed MAE</th>
+        <th class="num">Exact Class</th>
+        <th class="num">&plusmn;1 Class</th>
+        <th class="num">F1</th>
+      </tr>
+    </thead>
+    <tbody>
+      <tr>
+        <td><code>zero_shot_citywide</code></td>
+        <td class="num">0.2918</td>
+        <td class="num">0.3181</td>
+        <td class="num">4.66 km/h</td>
+        <td class="num">51.0%</td>
+        <td class="num">93.6%</td>
+        <td class="num">0.752</td>
+      </tr>
+      <tr>
+        <td><code>zero_shot_spatial_gbdt</code></td>
+        <td class="num">0.2490</td>
+        <td class="num">0.4851</td>
+        <td class="num">4.09 km/h</td>
+        <td class="num">57.0%</td>
+        <td class="num">95.6%</td>
+        <td class="num">0.790</td>
+      </tr>
+      <tr>
+        <td><code>calibrated_time_only</code> (hour/day profile)</td>
+        <td class="num">0.2116</td>
+        <td class="num">0.6055</td>
+        <td class="num">3.63 km/h</td>
+        <td class="num">61.9%</td>
+        <td class="num">94.8%</td>
+        <td class="num">0.816</td>
+      </tr>
+      <tr>
+        <td><code>calibrated_bias_idw</code></td>
+        <td class="num">0.2410</td>
+        <td class="num">0.5669</td>
+        <td class="num">4.16 km/h</td>
+        <td class="num">54.0%</td>
+        <td class="num">95.0%</td>
+        <td class="num">0.786</td>
+      </tr>
+      <tr>
+        <td><code>calibrated_sensors_only_ridge</code></td>
+        <td class="num">0.1552</td>
+        <td class="num">0.7873</td>
+        <td class="num">2.73 km/h</td>
+        <td class="num">69.2%</td>
+        <td class="num">99.2%</td>
+        <td class="num">0.884</td>
+      </tr>
+      <tr class="highlight">
+        <td><code>calibrated_virtual_sensor_ridge</code></td>
+        <td class="num">0.1472</td>
+        <td class="num">0.8047</td>
+        <td class="num">2.60 km/h</td>
+        <td class="num">71.5%</td>
+        <td class="num">99.2%</td>
+        <td class="num">0.893</td>
+      </tr>
+    </tbody>
+  </table>
 
-<h3 class="subsec">7.3 Brutally Honest Verdict &amp; Pre-Defense Roadmap</h3>
-<ul>
-  <li><strong>EECE 490 Capstone Readiness (Strong Distinction Path):</strong> Scientifically cohesive three-stage design backed by real Beirut weekday + weekend observations, zero-leakage controls, rejected-alternative documentation, and thorough ablations.</li>
-  <li><strong>Municipal Production Readiness (Research Prototype):</strong> Four gaps separate this prototype from unattended municipal production: (1) Stage B runs offline replay rather than closed-loop live cron throttling; (2) snapshots store in Git CSV/JSONL rather than TimescaleDB/PostgreSQL with automated alerting; (3) <code>0/124</code> snapshots saw rain, leaving precipitation weights unexercised; and (4) Mapbox acts as both input probe and test truth.</li>
-  <li><strong>Remaining Pre-Defense Tasks (Before Dec 2):</strong> (1) Run the final Dec 1&ndash;2 freeze once full weekend + Mon/Tue snapshots accumulate; (2) capture 2&ndash;3 timestamped rush-hour Google Maps / <code>apify-directions</code> spot-checks alongside <code>beirut_corridor_map</code> for external ground-truth corroboration; (3) disable <code>cron-job.org</code> after locking final numbers.</li>
-</ul>
+  <figure>
+    <img src="../outputs/spatial_inference/spatial_inference_comparison.png" alt="Stage C spatial inference comparison">
+    <figcaption>Figure 5: Stage C zero-shot interpolation, distance decay relative to 750 m cutoff, and 3-day virtual
+      sensor retirement.</figcaption>
+  </figure>
+
+  <h2>6. Deployed Service, Interactive UI, and Responsible ML</h2>
+  <ul>
+    <li><strong>Dockerized FastAPI Service (<code>traffic_sensing/api.py</code>, <code>Dockerfile</code>,
+        <code>docker-compose.yml</code>):</strong> Exposes <code>GET /</code> (redirects to <code>/map/</code>),
+      <code>GET /health</code>, <code>GET /model/info</code>, <code>GET /corridors</code> (filterable by
+      <code>sector</code> and <code>stratum</code>), <code>POST /predict/refresh</code> (single-corridor Stage B
+      probability + <code>POLL_NOW</code> / <code>USE_CACHE</code>), <code>POST /predict/schedule</code> (ranked top-K
+      batch allocation under <code>budget_calls</code>), <code>POST /predict/spatial</code> (explicit safety guards:
+      returns <code>UNSUPPORTED_LOCAL_STREET</code> for non-arterials and <code>OUTSIDE_VALIDATED_RADIUS</code> past 750
+      m, or <code>INFERRED</code> with top-3 weighted <code>contributing_legs</code>), plus static <code>/map/</code> UI
+      serving. Automated suites pass 14/14 API, spatial inference, and collector unit tests (plus 7/7 Stage B study
+      tests and JS viewer tests).</li>
+    <li><strong>Interactive Beirut Corridor Map (<code>outputs/beirut_corridor_map/index.html</code>):</strong>
+      Visualizes live observed corridors across snapshots alongside dashed Stage C inferred arterials (4.21 MB GeoJSON
+      embedding top-3 neighbor IDs and weights).</li>
+    <li><strong>Responsible ML &amp; Ethical Governance:</strong> Zero PII or plate telemetry (aggregate route times
+      only); geographic equity across East, West, North, South, and suburban Beirut rather than solely affluent downtown
+      areas; honest disclosure of excluded detours (6.43%), dry-weather blind spot (0 rainy snapshots), systematic +6.14
+      km/h Mapbox bias vs. Google Maps, and Saturday schedule shift.</li>
+    <li><strong>Responsible ML &amp; Ethical Governance:</strong> Zero PII or plate telemetry (aggregate route times
+      only); geographic equity across East, West, North, South, and suburban Beirut rather than solely affluent downtown
+      areas; honest disclosure of excluded detours (6.43%), dry-weather blind spot (0 rainy snapshots), conservative
+      Mapbox speed gap vs. Google Maps (Mapbox slower by 6.14 km/h on matched routes), and Saturday schedule shift.</li>
+  </ul>
+
+  <h2>7. Conclusion &amp; Team Contributions</h2>
+  <p>Combining automated multi-waypoint capture, submodular spatial selection, calibrated refresh scoring, and
+    graph-regularized virtual sensors turns a $0/month free API allowance into continuous citywide Beirut traffic
+    visibility. Final 7-day evaluation completes Dec 1–2 before oral defense.</p>
+  <div class="callout">
+    <strong>Team Contributions:</strong>
+    <strong>Alex Chbib</strong> — graph pipeline, Stage A/C spatial algorithms, collector &amp; Google validation,
+    FastAPI/Docker service, and technical docs;
+    <strong>Sarmad Osman</strong> — corridor selection &amp; evening rush QA pruning, detour audit verification, Stage
+    A/B experiment coordination;
+    <strong>Raymond Masri</strong> — interactive corridor &amp; Stage C map viewer, frontend JS tests, external
+    validation plots, and Responsible ML evaluation;
+    <strong>Ricardo Ghossoub</strong> — slide deck engineering, comparative baseline synthesis, and live demo
+    integration.
+  </div>
+
+  <div class="page-break"></div>
+
+  <h2>8. Team Technical &amp; Q&amp;A Reference Guide (Internal Defense Handbook)</h2>
+  <p>This reference section explains every mathematical formula, feature definition, hyperparameter, evaluation metric,
+    and design choice implemented in our Python codebase so every team member can answer technical oral-defense
+    questions accurately.</p>
+
+  <h3>8.1 Probe Geometry &amp; Detour Audit (<code>traffic_sensing/corridor_audit.py</code>)</h3>
+  <ul>
+    <li><strong>Why geometry auditing exists:</strong> Mapbox returns a single compressed <code>polyline6</code> route
+      per multi-waypoint query plus snap coordinates for each checkpoint. If Mapbox routes around a closed intersection,
+      measuring travel duration across the detour would corrupt speeds assigned to our fixed road segments.</li>
+    <li><strong>Exact classification thresholds:</strong> Each returned polyline segment is buffered by <strong>25
+        m</strong> (<code>PATH_TOLERANCE_M = 25.0</code>) and intersected against the expected OSM geometry:
+      <ul>
+        <li><code>usable</code> (91.06% of rows): bidirectional overlap
+          (<code>min(expected_overlap, returned_overlap)</code>) &ge; 95%, checkpoint offset &le; <strong>35 m</strong>
+          (<code>WAYPOINT_TOLERANCE_M = 35.0</code>), backtrack &le; 50 m, and correct endpoint direction.</li>
+        <li><code>diverted</code> (6.43% of rows, excluded from Stage B/C): bidirectional overlap &lt; 80%, backtrack
+          &gt; 50 m (<code>2 * PATH_TOLERANCE_M</code>), reversed endpoints, or duration-implied distance anomaly &gt;
+          15% vs. baseline.</li>
+        <li><code>uncertain</code> (2.51% of rows, excluded from strict audit training): borderline overlap between 80%
+          and 95% or checkpoint snap offset &gt; 35 m.</li>
+      </ul>
+    </li>
+  </ul>
+
+  <h3>8.2 Stage A Submodular Selection Math (<code>optimize_routes.py</code>,
+    <code>spatial_coverage_benchmark.py</code>)</h3>
+  <p>Each directed edge <em>e</em> has length <em>L(e)</em> and road-hierarchy weight <em>M(e)</em>:
+    <strong>4&times;</strong> for <code>motorway</code> / <code>trunk</code>, <strong>3&times;</strong> for
+    <code>primary</code>, <strong>2&times;</strong> for <code>secondary</code>, and <strong>1&times;</strong> for lower
+    classes. Selecting a subset <em>S</em> of corridor requests covers weighted value <em>F(S) = &Sigma;<sub>e &isin;
+        cover(S)</sub> L(e)&middot;M(e)</em>.</p>
+  <ul>
+    <li><strong>Why greedy works with provable guarantees:</strong> Union coverage <em>F(S)</em> is <em>monotone
+        submodular</em>—adding a new route helps most when its streets are still uncovered. Because every Mapbox
+      corridor request costs 1 unit regardless of how many intermediate stops (up to 25 waypoints) sit inside it,
+      unit-cost greedy selection achieves at least <code>(1 &minus; 1/e) &approx; 63.2%</code> of the NP-hard
+      combinatorial optimum in milliseconds, guarded by checking whether any single route outperforms the multi-route
+      set.</li>
+    <li><strong>Why multi-waypoint chaining wins 54&times;:</strong> Polling one edge costs 1 request (~0.12 km/call).
+      Chaining 6–7 waypoints covers ~6.68 weighted km/call across ~83.3 m median junction clearance while staying
+      anchored on real intersections.</li>
+  </ul>
+
+  <h3>8.3 Stage B Forecasting: Labels, All 17 Features, All 4 Models, Metrics &amp; 7 Policies</h3>
+  <p><strong>Ground-Truth Target (<code>is_material_change</code>):</strong> At decision time <em>t</em> with a stale
+    cached observation <code>cached</code>, we predict <code>refresh_needed = 1</code> only if an actual shift at time
+    <em>t</em> meets two noise-filtering rules simultaneously: (1) absolute travel-time change
+    <code>|target_dur &minus; cached_dur| &ge; 15.0 s</code>, AND (2) either a <code>&ge; 20%</code> relative duration
+    shift OR a congestion-tier jump across our 4 tiers (Free Flow <code>&lt;1.20x</code>, Moderate
+    <code>1.20–1.55x</code>, Heavy <code>1.55–2.10x</code>, Severe <code>&ge;2.10x</code>) backed by a
+    <code>&ge; 0.18</code> ratio change. Lags sampled are <code>offsets = (1, 2, 4, 8)</code> previous snapshots with
+    sample weights <code>1 / n_variants</code> so every <code>(leg, timestamp)</code> sums to weight 1.0.</p>
+
+  <table>
+    <thead>
+      <tr>
+        <th>Group</th>
+        <th>Exact Features Used by Stage B (<code>corridor_study.py</code>)</th>
+        <th>Causal Rule / Why It Helps</th>
+      </tr>
+    </thead>
+    <tbody>
+      <tr>
+        <td><strong>Core (9)</strong></td>
+        <td><code>age_minutes</code>, <code>last_delay_ratio</code>, <code>last_speed_kph</code>,
+          <code>last_delay_delta</code>, <code>last_tier</code>, <code>hour_sin</code>, <code>hour_cos</code>,
+          <code>day_of_week</code>, <code>is_weekend</code></td>
+        <td>Staleness + current congestion state + circular clock encoding. Old reading right before 07:30 rush hour
+          flips fast.</td>
+      </tr>
+      <tr>
+        <td><strong>History (+4)</strong></td>
+        <td><code>hist_mean_delay_ratio</code>, <code>hist_p90_delay_ratio</code>, <code>hist_change_rate_per_hr</code>,
+          <code>hist_support_days</code></td>
+        <td>Causal prior volatility on that corridor/hour strictly using observations with
+          <code>avail_ts &lt; decision_at</code>.</td>
+      </tr>
+      <tr>
+        <td><strong>Weather (+4)</strong></td>
+        <td><code>rain_condition</code>, <code>rain_onset</code>, <code>weather_age_minutes</code>,
+          <code>weather_missing</code></td>
+        <td>Open-Meteo weather within 90 min prior to decision; dropped in final model because 0 rainy snapshots
+          occurred yet.</td>
+      </tr>
+    </tbody>
+  </table>
+
+  <table>
+    <thead>
+      <tr>
+        <th>Model Family</th>
+        <th>Exact Code Configuration</th>
+        <th>How It Works &amp; Why It Scored As Observed</th>
+      </tr>
+    </thead>
+    <tbody>
+      <tr>
+        <td><code>constant_prior</code></td>
+        <td><code>DummyClassifier(strategy="prior")</code></td>
+        <td>Always outputs training base rate (0.39). Val Brier 0.23110. Proves whether learned features beat guessing.
+        </td>
+      </tr>
+      <tr>
+        <td><code>logistic</code></td>
+        <td><code>SimpleImputer(median) &rarr; StandardScaler &rarr; LogisticRegression(C=1.0, max_iter=500)</code></td>
+        <td>Linear weighted sum of inputs passed through sigmoid. Val Brier 0.18822 (missed non-linear
+          <code>age &times; rush_hour</code> spikes).</td>
+      </tr>
+      <tr>
+        <td><code>random_forest</code></td>
+        <td>
+          <code>SimpleImputer(-1) &rarr; RandomForestClassifier(120 trees, max_depth=6, max_leaf_nodes=24, min_samples_leaf=10, max_features=0.7)</code>
+        </td>
+        <td>Averages 120 independent shallow decision trees. Val Brier 0.15756 (captures interactions, slightly less
+          sharp calibration).</td>
+      </tr>
+      <tr class="highlight">
+        <td><code>hist_gbdt</code></td>
+        <td>
+          <code>HistGradientBoostingClassifier(max_depth=4, max_leaf_nodes=15, min_samples_leaf=20, l2_regularization=1.0, lr=0.05, max_iter=150)</code>
+        </td>
+        <td><strong>Selected (Val Brier 0.13843, Test 0.16793).</strong> Sequentially corrects residual log-odds errors
+          via shallow histogram trees and handles missing values natively. Selected as simplest model within
+          <code>max(0.002, val_daily_se)</code> of minimum Brier.</td>
+      </tr>
+      <tr>
+        <td><code>constant_prior</code></td>
+        <td><code>DummyClassifier(strategy="prior")</code></td>
+        <td>Always outputs training base rate (0.39). Val Brier 0.24220. Proves whether learned features beat guessing.
+        </td>
+      </tr>
+      <tr>
+        <td><code>logistic</code></td>
+        <td><code>SimpleImputer(median) &rarr; StandardScaler &rarr; LogisticRegression(C=1.0, max_iter=500)</code></td>
+        <td>Linear weighted sum passed through sigmoid. Val Brier 0.20788 (misses non-linear
+          <code>age &times; rush_hour</code> spikes).</td>
+      </tr>
+      <tr>
+        <td><code>random_forest</code></td>
+        <td>
+          <code>SimpleImputer(-1) &rarr; RandomForestClassifier(120 trees, max_depth=6, max_leaf_nodes=24, min_samples_leaf=10, max_features=0.7)</code>
+        </td>
+        <td>Averages 120 shallow decision trees. Val Brier 0.16481 (captures interactions, slightly softer probability
+          sharpness).</td>
+      </tr>
+      <tr class="highlight">
+        <td><code>hist_gbdt</code></td>
+        <td>
+          <code>HistGradientBoostingClassifier(max_depth=4, max_leaf_nodes=15, min_samples_leaf=20, l2_regularization=1.0, lr=0.05, max_iter=150)</code>
+        </td>
+        <td><strong>Selected (Val Brier 0.14326, Test 0.16793).</strong> Sequentially corrects residual log-odds errors
+          via histogram trees and handles missing values natively. Chosen as simplest model within
+          <code>max(0.002, val_daily_se)</code> of minimum Val Brier.</td>
+      </tr>
+    </tbody>
+  </table>
+
+  <p><strong>What Metrics Mean:</strong> <em>Brier Score</em> is mean squared error of probability predictions
+    <code>(p &minus; y)&sup2;</code> (0.0 is perfect; lower = better calibration and sharpness). <em>PR-AUC</em>
+    measures ranking precision/recall for positive state changes (0.8419 vs. 0.4073 prior). <strong>How the 7 Replay
+      Policies Decide Each Hour:</strong> (1) <code>random_fixed</code> cycles a random corridor order uniformly; (2)
+    <code>optimized_fixed</code> cycles spatial greedy order uniformly; (3) <code>peak_hour</code> allocates 3&times;
+    budget to 07:00–10:00 and 16:00–19:30; (4) <code>optimized_oldest_first</code> scores
+    <code>&Sigma; length &times; cache_age</code>; (5) <code>historical_change</code> multiplies age score by
+    Bayesian-shrunk 4-hour corridor change rates (prior 3 hours); (6) <code>optimized_ml</code> picks top corridors by
+    <code>&Sigma; leg_length &times; P(refresh)</code> plus one anti-starvation sentinel every 3 hours; (7)
+    <code>hindsight_oracle</code> peeks at ground truth to bound best possible replay.</p>
+  <p><strong>What Metrics Mean:</strong> <em>Brier Score</em> is mean squared error of predicted probabilities
+    <code>(p &minus; y)&sup2;</code> (0.0 is perfect; lower = sharper calibration). <em>PR-AUC</em> measures ranking
+    precision/recall for positive state changes (0.8419 vs. 0.4073 prior). <em>Mean Detection Delay (min)</em> tracks
+    average minutes elapsed before an uncached material change is observed. <strong>How the 7 Replay Policies Decide
+      Each Slot:</strong> (1) <code>random_fixed</code> cycles a random order uniformly; (2)
+    <code>optimized_fixed</code> cycles spatial greedy order uniformly; (3) <code>peak_hour</code> allocates 3&times;
+    budget to 07:00–10:00 and 16:00–19:30; (4) <code>optimized_oldest_first</code> scores
+    <code>&Sigma; length &times; cache_age</code>; (5) <code>historical_change</code> weights age by Bayesian-shrunk
+    4-hr change rates; (6) <code>optimized_ml</code> picks top corridors by
+    <code>&Sigma; leg_length &times; P(refresh)</code> plus one anti-starvation sentinel every 3 hours; (7)
+    <code>hindsight_oracle</code> peeks at ground truth as an upper bound.</p>
+
+  <h3>8.4 Stage C Spatial Graph Inference &amp; Virtual Sensors (<code>spatial_inference.py</code>)</h3>
+  <p>Stage C predicts the normalized <strong>delay ratio</strong> <code>duration / free_flow_duration</code> instead of
+    raw km/h because ratio removes static road speed differences (highway 80 km/h vs. urban 30 km/h) AND cancels
+    constant multiplicative provider optimism vs. Google Maps. Evaluation uses <strong>5-fold Leave-Spines-Out
+      CV</strong> (<code>GroupKFold</code> by <code>spine_id</code>) so opposite directions of the same street never sit
+    in train and test simultaneously.</p>
+  <p>Stage C predicts the normalized <strong>delay ratio</strong> <code>duration / free_flow_duration</code> instead of
+    raw km/h because ratio removes static road speed differences (highway 80 km/h vs. urban 30 km/h) AND cancels steady
+    multiplicative provider bias vs. Google Maps. Evaluation uses <strong>5-fold Leave-Spines-Out CV</strong>
+    (<code>GroupKFold</code> by <code>spine_id</code>) so opposite directions of the same street never sit in train and
+    test simultaneously.</p>
+
+  <div class="formula">
+    Graph-IDW Affinity Weight: w(s, t) = exp(-d_graph / 600 m) &times; (1 + 0.5 &middot; max(0, cos(&Delta;bearing)))
+    &times; (1 + 0.75 &middot; same_class)<br>
+    Directed Downstream / Upstream Weight: exp(-d_directed / 800 m) up to 2,500 m via forward &amp; reverse shortest
+    paths<br>
+    Zero-Shot Residual Model: y_hat(target) = clip(graph_idw_base + HistGBDTRegressor.predict(24 spatial features), 0.5,
+    6.0)<br>
+    Virtual Sensor Model: y_hat(retired_target) = Ridge(alpha=15.0).predict([15 nearest permanent legs, graph_idw,
+    city_mean, sin_h, cos_h])
+  </div>
+
+  <ul>
+    <li><strong>All 24 Zero-Shot Features:</strong> <code>graph_idw_base</code>, <code>idw_delay_600m</code>,
+      <code>idw_delay_1500m</code>, <code>downstream_idw_delay</code>, <code>upstream_idw_delay</code>,
+      <code>downstream_min_dist_m</code>, <code>upstream_min_dist_m</code>, <code>nearest_graph_dist_m</code>,
+      <code>nearest_delay_ratio</code>, <code>nearest_same_dir_delay</code>, <code>nearest_same_class_delay</code>,
+      <code>monitored_count_1000m</code>, <code>city_mean_delay</code>, <code>city_std_delay</code>,
+      <code>class_mean_delay</code>, <code>target_highway_rank</code>, <code>dist_to_cbd_km</code> (to Martyrs' Square
+      35.5048&deg;E, 33.8968&deg;N), <code>inbound_to_cbd_align</code>, <code>expected_free_flow_kph</code>,
+      <code>junction_density_per_km</code>, <code>leg_length_km</code>, <code>hour_sin</code>, <code>hour_cos</code>,
+      <code>is_weekend</code>.</li>
+    <li><strong>Why Residual <code>HistGradientBoostingRegressor</code> (<code>max_depth=4</code>,
+        <code>max_iter=150</code>, <code>lr=0.05</code>, <code>l2=2.0</code>) Fixed Far-Field Collapse:</strong> Direct
+      tree regression on raw targets failed beyond 1,500 m because dense downtown training clusters pulled suburban
+      estimates toward downtown speeds. Training the GBDT only on the residual <code>(y &minus; graph_idw_base)</code>
+      ensures predictions stay anchored on the distance-decayed physical average when neighbors are sparse.</li>
+    <li><strong>Why <code>Ridge(alpha=15.0)</code> Beat Time-Only on Virtual Sensors:</strong> Calibrating on only 33
+      snapshots (Nov 24–25) over 19 features would overfit unregularized linear regression. L2 regularization shrinks
+      unstable sensor weights while letting strong physical correlations (parallel arteries, feeding ramps) survive
+      Saturday traffic changes (<em>R</em><sup>2</sup> = 0.8047 vs. 0.6055 time-only).</li>
+  </ul>
+
+  <h3>8.5 Tough Oral-Defense Q&amp;A Cheat Sheet (12 Likely Panel Questions)</h3>
+
+  <div class="qa-item">
+    <div class="qa-q">Q1: Your freeze only covers 4.5 days—is that enough?</div>The collector is not dead data: it runs
+    automatically 26 times/day right now via <code>cron-job.org</code> + GitHub Actions at $0/month (47.6% of free tier
+    full, 12.5% with Stage B) and can run 365 days/year. Even on our Nov 24–28 freeze, we already evaluate 148,509 Stage
+    B examples and 38,642 usable Stage C observations across strictly unseen test days, plus we re-freeze Dec 1–2 for
+    the full 7-day cycle.
+  </div>
+  <div class="qa-item">
+    <div class="qa-q">Q1: Your freeze only covers 4.5 days—is that enough?</div>The collector is not static archived
+    data: it runs automatically 26 times/day right now via <code>cron-job.org</code> + GitHub Actions at $0/month (47.6%
+    of free tier full, 16.7% with Stage B) and can run 365 days/year. Even on our Nov 24–28 freeze, we already evaluate
+    148,509 Stage B examples and 38,642 usable Stage C observations across strictly unseen test days, plus we re-freeze
+    Dec 1–2 for the full 7-day cycle.
+  </div>
+  <div class="qa-item">
+    <div class="qa-q">Q2: How do we know Mapbox numbers reflect real Beirut traffic?</div>Mapbox's official engine
+    aggregates 45,000+ mobile apps, 700M+ MAUs, and 300M+ driving miles/day (powering Snapchat, Strava, Instacart, BMW,
+    Toyota). Independently, our live simultaneous Google Maps validation (2.3 s gap, $0.0020) confirmed <em>r</em> =
+    0.9764 overall and <em>r</em> = 0.9860 travel-time correlation across route-matched corridors.
+  </div>
+  <div class="qa-item">
+    <div class="qa-q">Q3: What about the +6.14 km/h speed gap vs. Google Maps?</div>Mapbox reads faster than Google Maps
+    across the board (+6.42 km/h all, +6.14 km/h matched), which would distort raw speed thresholds. Calibrating each
+    leg against its own 03:00 AM free-flow baseline normalizes stages B and C onto dimensionless delay ratios (and
+    congestion tiers), canceling consistent provider scale optimism.
+  </div>
+  <div class="qa-item">
+    <div class="qa-q">Q3: Why does Mapbox read slower than Google Maps by ~6.14 km/h on matched routes?</div>On all 10
+    tested corridors, Mapbox is the conservative estimator (longer travel times and +6.42 km/h slower speeds vs. Google;
+    +6.14 km/h on the 8 route-matched corridors). Calibrating every leg against its own 03:00 AM Mapbox free-flow
+    baseline puts Stage B and Stage C onto dimensionless delay ratios, canceling consistent provider scale offsets.
+  </div>
+  <div class="qa-item">
+    <div class="qa-q">Q4: Why not use a deep Graph Neural Network (GNN / DCRNN)?</div>A GNN over 405 directed legs with
+    only 98 snapshots would heavily overfit sparse spatio-temporal edges and act as an opaque black box. Residual
+    gradient boosting over directed Dijkstra IDW and regularized Ridge virtual sensors already beat non-graph baselines
+    clearly (<em>R</em><sup>2</sup> = 0.495 zero-shot, 0.805 virtual sensors) while keeping every weight inspectable in
+    the API and UI.
+  </div>
+  <div class="qa-item">
+    <div class="qa-q">Q5: Why did <code>optimized_fixed</code> match <code>optimized_ml</code> on outdated percentage
+      (21.3% vs 21.5%) at 35% quota?</div>With only 2 training days (Tue–Wed) before an unseen Saturday test day,
+    weekday timing shifts lowered raw refresh count parity. However, <code>optimized_ml</code> cut total excess delay
+    minutes by <strong>18.7%</strong> (35.2 vs. 43.3 min) because probabilistic priority targets severe congestion
+    swings while fixed rotation polls mild and heavy routes equally.
+  </div>
+  <div class="qa-item">
+    <div class="qa-q">Q6: Why did adding weather features not improve Stage B?</div>Because zero rainy snapshots
+    occurred during Nov 24–28 across 104 matched Open-Meteo pulls. Our validation selection rule checked
+    <code>max(0.002, val_daily_se)</code> and rightly preferred the simpler 13-feature history model over adding
+    zero-signal columns.
+  </div>
+  <div class="qa-item">
+    <div class="qa-q">Q5: Why did <code>optimized_fixed</code> match <code>optimized_ml</code> on outdated percentage
+      (21.3% vs 21.5%)?</div>With only 2 training days (Tue–Wed) before an unseen Saturday test day, weekday peak shift
+    gave both policies nearly identical raw outdated counts (~373 vs. ~376 calls/day at the 25% threshold). However,
+    <code>optimized_ml</code> achieved <strong>18.7% faster mean change detection</strong> (35.2 vs. 43.3 min) because
+    probabilistic scoring targets larger congestion swings first while fixed rotation polls mild and heavy routes
+    equally.
+  </div>
+  <div class="qa-item">
+    <div class="qa-q">Q6: Why did adding weather features not improve Stage B?</div>Because zero rainy snapshots
+    occurred during Nov 24–28 across 104 matched Open-Meteo pulls (Validation Brier tied at 0.14328 vs. 0.14326). Our
+    selection rule checked <code>max(0.002, val_daily_se)</code> and rightly preferred the simpler 13-feature history
+    model over adding zero-signal columns.
+  </div>
+  <div class="qa-item">
+    <div class="qa-q">Q7: How do you prove there is zero future data leakage?</div>Three strict barriers: (1) Stage B
+    03:00 AM baselines use strictly pre-<code>train_before</code> observations; (2) causal history and weather lookups
+    check <code>avail_ts &lt; decision_at</code> (including response latency); (3) Stage C Leave-Spines-Out uses
+    <code>GroupKFold(spine_id)</code> so opposite lanes never cross folds.
+  </div>
+  <div class="qa-item">
+    <div class="qa-q">Q8: Why does Stage C stop predicting beyond 750 m or on side streets?</div>Empirically derived
+    distance decay showed zero-shot accuracy works cleanly inside 0–750 m (beating citywide baseline by 0.05+ MAE with
+    92.8%–96.2% tier accuracy). Rather than hallucinating guesses on isolated local residential alleys,
+    <code>POST /predict/spatial</code> explicitly returns <code>UNSUPPORTED_LOCAL_STREET</code> or
+    <code>OUTSIDE_VALIDATED_RADIUS</code>.
+  </div>
+  <div class="qa-item">
+    <div class="qa-q">Q8: Why does Stage C stop predicting beyond 750 m or on side streets?</div>Empirically derived
+    distance decay showed zero-shot accuracy holds cleanly inside 0–750 m (beating citywide baseline by 0.05+ MAE with
+    92.8%–96.2% tier accuracy). Rather than guessing on isolated local alleys, <code>POST /predict/spatial</code>
+    explicitly returns <code>UNSUPPORTED_LOCAL_STREET</code> or <code>OUTSIDE_VALIDATED_RADIUS</code>.
+  </div>
+  <div class="qa-item">
+    <div class="qa-q">Q9: What makes Stage A greedy routing better than random or edge polling?</div>Mapbox bills
+    identically per request up to 25 waypoints. Packing 6–7 waypoints along weighted arterials gives 6.68 weighted
+    km/call (407.29 km, 19.83% overlap) vs. 0.12 km/call edge-by-edge (54&times; gain), beating random baselines on 5/5
+    random seeds while evening-rush QA cut 9 dead routes.
+  </div>
+  <div class="qa-item">
+    <div class="qa-q">Q10: Why optimize Brier score instead of plain binary accuracy?</div>At 35% quota we only poll the
+    top ~21 corridors each round, so we need well-calibrated probability rankings rather than hard 0.5 cutoffs. Brier
+    score penalizes overconfident wrong probabilities directly and preserves probability ordering for multi-tier budget
+    sweeps.
+  </div>
+  <div class="qa-item">
+    <div class="qa-q">Q10: Why optimize Brier score instead of plain binary accuracy?</div>At 35% quota we only poll the
+    top ~21 corridors each round, so we need well-calibrated probability rankings rather than hard 0.5 cutoffs. Brier
+    score penalizes overconfident wrong probabilities directly and preserves probability ordering across budget levels.
+  </div>
+  <div class="qa-item">
+    <div class="qa-q">Q11: What is the 3-hour sentinel inside <code>optimized_ml</code>?</div>Without exploration, an ML
+    scheduler could starve a low-volatility corridor indefinitely, making cached history stale forever. Forcing 1 slot
+    every 3 hours (180 min) onto the single stalest length-weighted corridor prevents silent blind spots at negligible
+    cost.
+  </div>
+  <div class="qa-item">
+    <div class="qa-q">Q12: Can someone deploy this to another city (e.g., Tripoli or Amman) without code changes?</div>
+    Yes. Supply a bounding box to build an OSM graph, generate and QA 61 multi-waypoint corridors, log 2–3 days of
+    zero-cost Mapbox pulls, and re-run <code>corridor_study.py</code> + <code>spatial_inference.py</code>—no municipal
+    hardware needed.
+  </div>
 
 </body>
+
 </html>

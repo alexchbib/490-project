@@ -1,5 +1,7 @@
 # Reproducible benchmark evidence
 
+The [technical audit and reproduction record](../docs/SUBMISSION_REVIEW.md) documents the nine implementation checks, native and Docker rerun agreement, physical-road overlap and remaining evidence gaps against the Research Project rubric.
+
 The November 30, 2026 freeze is Git commit `47e2aff6063b3d39de8fa21381a0cc8449d371c4` on the team's collection history. The matching configuration is `beirut-corridors-v1-dbc5b29f58d6`. The OpenStreetMap graph version is `road-graph-d1cc397e0fd2d66355636eef9ff1abcc9506de92425c70382da7b04f3af53cdf`. The evaluation used Python 3.13.7 and the scientific dependency versions in [requirements-demo.txt](../requirements-demo.txt).
 
 The tables and plots contain aggregate experimental evidence. Provider exports, per-leg audit rows, rendered snapshot feeds, and model binaries are generated locally from the archive. Access to that archive requires permission to use the underlying provider data. Reproducing the benchmarks from it makes zero provider requests.
@@ -30,3 +32,22 @@ sh scripts/run_demo.sh
 ```
 
 The script generates the artifacts under `outputs/` and serves the API and map on `127.0.0.1:8000`.
+
+## Reproduce the combined polling and inference experiment
+
+After native preparation above, run both simulations from the repository root in the same Python environment. They reuse the geometry audit at `outputs/demo_audit/routes.csv` and read observations from the pinned Git revision.
+
+```sh
+python -m traffic_sensing.combined_study --output outputs/combined
+python -m traffic_sensing.combined_study --joint --output outputs/combined_joint
+```
+
+If preparation used an authorized local archive, pass the same `--data-dir /path/to/archive` to each command. If preparation used a custom output root, specify `--route-audit /path/to/output/demo_audit/routes.csv`. Keep separate output directories for the two designs.
+
+| Independent check | Expected result on the pinned archive |
+|---|---|
+| Paired holdouts, `budget.csv` at 35% | Each policy spends 1,167 simulated calls across three source fleets. Fixed answers 328 of 1,999 eligible target readings. ML answers 322. |
+| Paired holdouts, `matched_budget.csv` at 35% | Both policies and full polling answer 214 common cases. Their speed MAEs are 10.34 km/h fixed, 9.80 ML and 9.97 full. |
+| Joint holdout, `budget.csv` at 100% | Four eligible source corridors across 37 sweeps give 148 calls. Both policies answer 74 of 1,999 readings. |
+
+Compare the generated files with the [paired design](combined/design.json), [budget counts](combined/budget.csv), [matched-case errors](combined/matched_budget.csv) and [joint stress test](combined/joint/budget.csv). The [presentation correction plan](../docs/PRESENTATION_CORRECTIONS.md) maps the verified results to the November 28 deck and academic report.

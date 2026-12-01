@@ -1275,12 +1275,23 @@ def run_spatial_inference(
             }
         )
 
-    gkf = GroupKFold(n_splits=actual_folds)
-    dummy_X = np.zeros((len(leg_ids), 1))
+    # Equal-sized groups in GroupKFold are ordered by NumPy's unstable argsort.
+    # Preserve the original published split across CPU dispatch implementations.
+    manifest = json.loads((DEFAULT_CORRIDORS_CONFIG.parent / "spatial_benchmark_folds.json").read_text())
+    if (config["corridors_version"] == manifest["corridors_version"] and
+            actual_folds == len(manifest["held_spines"])):
+        held = manifest["held_spines"]
+        if (sorted(s for group in held for s in group) != unique_spines
+                or config["graph_version"] != manifest["graph_version"]):
+            raise ValueError("Frozen spatial folds disagree with the configured graph or spines")
+        masks = [np.isin(leg_spines, group) for group in held]
+        partitions = [(np.flatnonzero(~mask), np.flatnonzero(mask)) for mask in masks]
+    else:
+        partitions = GroupKFold(actual_folds).split(leg_ids, groups=leg_spines)
     edges_by_leg = [leg_meta[lid]["edge_ids"] for lid in leg_ids]
     folds = [
         (without_held_edges(train, test, edges_by_leg), test)
-        for train, test in gkf.split(dummy_X, groups=leg_spines)
+        for train, test in partitions
     ]
     if any(len(train) == 0 for train, _ in folds):
         raise ValueError("No non-overlapping source legs in a held-out fold")

@@ -6,8 +6,7 @@ The [November 30 report](project_report.pdf) and [benchmark evidence](../results
 
 ## Current workflow
 
-Start with [Run the real-data ML study, steps 1–5](RUN_REAL_ML_STUDY.md) for the complete
-section-aware collection → review → training → replay → monthly projection commands.
+Start with the [pinned reproduction commands](../results/README.md) for the submitted corridor experiments, combined replay and demo. The [section-aware ML study](RUN_REAL_ML_STUDY.md) documents the earlier collection and replay workflow.
 
 | Need | Guide |
 | --- | --- |
@@ -26,7 +25,7 @@ From the checkout that contains `traffic_sensing/corridor_study.py`, pin the col
 revision so the audit and study use the same input:
 
 ```bash
-data_ref=$(git rev-parse origin/data-collection)
+data_ref=47e2aff6063b3d39de8fa21381a0cc8449d371c4
 python3 -m traffic_sensing.corridor_audit --git-ref "$data_ref" \
   --output outputs/corridor_audit/routes.csv
 python3 -m traffic_sensing.corridor_study --git-ref "$data_ref" \

@@ -17,6 +17,7 @@ RUN pip install --no-cache-dir -r requirements-demo.txt
 
 COPY traffic_sensing/ ./traffic_sensing/
 COPY config/beirut_corridors.json ./config/beirut_corridors.json
+COPY config/spatial_benchmark_folds.json ./config/spatial_benchmark_folds.json
 COPY output/beirut_graph.graphml ./output/beirut_graph.graphml
 COPY map_viewer/dist/vendor/ ./map_viewer/dist/vendor/
 

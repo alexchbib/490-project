@@ -147,9 +147,9 @@ def load_corridor_dataset(
         raise ValueError(f"No successful observations for corridor configuration {version}")
     if set(zip(obs_df["corridor_id"], obs_df["leg_id"])) - leg_keys:
         raise ValueError(f"Observations contain unknown legs for {version}")
-    if obs_df["provider"].nunique() != 1:
+    if obs_df["provider"].isna().any() or obs_df["provider"].nunique() != 1:
         raise ValueError("Study one traffic provider at a time")
-    obs_df["detour_flag"] = obs_df["detour_flag"].astype(str).str.lower().eq("true")
+    obs_df["detour_flag"] = obs_df["detour_flag"].astype(str).str.lower().ne("false")
     if route_audit is not None:
         audit = pd.read_csv(route_audit)
         if set(audit["graph_version"]) != {config["graph_version"]}:
@@ -164,8 +164,10 @@ def load_corridor_dataset(
     obs_df["expected_distance_m"] = pd.to_numeric(obs_df["expected_distance_m"], errors="coerce")
     obs_df["expected_free_flow_sec"] = pd.to_numeric(obs_df["expected_free_flow_sec"], errors="coerce")
     obs_df["live_speed_kph"] = pd.to_numeric(obs_df["live_speed_kph"], errors="coerce")
-    obs_df = obs_df.dropna(subset=["duration_sec", "distance_m"])
-    obs_df = obs_df[obs_df["duration_sec"] > 0].copy()
+    required = obs_df[["duration_sec", "distance_m", "expected_distance_m", "expected_free_flow_sec"]]
+    obs_df = obs_df.loc[(np.isfinite(required) & (required > 0)).all(axis=1)].copy()
+    speed = obs_df["live_speed_kph"]
+    obs_df.loc[~np.isfinite(speed) | (speed <= 0), "live_speed_kph"] = np.nan
 
     obs_df["req_ts"] = pd.to_datetime(obs_df["request_started_at"], utc=True, format="mixed")
     obs_df["avail_ts"] = pd.to_datetime(obs_df["available_at"], utc=True, format="mixed")
@@ -901,6 +903,9 @@ def replay_corridor_policies(
     random_seeds: tuple[int, ...] = (42, 43, 44, 45, 46),
     *,
     historical_change_weights: dict[tuple[str, int], float] | None = None,
+    policies: tuple[str, ...] = ("random_fixed", "optimized_fixed", "peak_hour", "optimized_oldest_first",
+                                "historical_change", "optimized_ml", "hindsight_oracle"),
+    cache_observer=None,
 ) -> tuple[list[dict[str, Any]], dict[str, Any]]:
     """Replay fixed, peak-hour, oldest-first, historical-change and ML policies."""
     history_weights = historical_change_weights or {}
@@ -1145,6 +1150,18 @@ def replay_corridor_policies(
             start_cache = latest_cached.copy()
             interval_end = t_k + pd.Timedelta(minutes=dt_k)
             arrivals = deliver_until(interval_end, inclusive=False)
+            if cache_observer is not None:
+                # Score a dispatcher query one minute after dispatch. Later arrivals
+                # still enter the real replay cache at their recorded timestamps.
+                query_at = t_k + pd.Timedelta(minutes=1)
+                if query_at >= interval_end:
+                    raise ValueError("Cache observation requires at least one minute between sweeps")
+                observed = start_cache.copy()
+                for lid, updates in arrivals.items():
+                    for available, obs in updates:
+                        if available <= query_at:
+                            observed[lid] = obs
+                cache_observer(policy_name, budget_fraction, ordered_snaps[k], query_at, observed)
             # Hold the sampled reference constant during its scoring interval.
             # Split each leg's score when a selected reading actually arrives.
             for lid, ref in snap_ref[k].items():
@@ -1199,11 +1216,16 @@ def replay_corridor_policies(
             "eta_mae_sec": round(eta_err_min_len / max(1e-9, known_ref_min_len), 2) if known_ref_min_len > 0 else None,
             "eta_mape_pct": round(eta_pct_err_min_len / max(1e-9, known_ref_min_len), 2) if known_ref_min_len > 0 else None,
             "mean_detection_delay_min": round(float(np.mean(delays)), 1) if delays else None,
+            "detected_changes": len(delays),
+            "reference_changes": len(ref_changes),
             "change_detected_within_60m_pct": round(detected_60 / max(1, len(ref_changes)), 4) if ref_changes else None,
         }
 
     rows: list[dict[str, Any]] = []
     for frac in budget_fractions:
+        if "random_fixed" not in policies:
+            rows.extend(_run_one_policy(pol, frac) for pol in policies)
+            continue
         # Average random_fixed across multiple seeds
         rand_runs = [_run_one_policy("random_fixed", frac, seed=s) for s in random_seeds]
         avg_rand = dict(rand_runs[0])
@@ -1220,13 +1242,16 @@ def replay_corridor_policies(
             "eta_mae_sec",
             "eta_mape_pct",
             "mean_detection_delay_min",
+            "detected_changes",
             "change_detected_within_60m_pct",
         ):
             vals = [r[key] for r in rand_runs if r[key] is not None]
             avg_rand[key] = round(float(np.mean(vals)), 4) if vals else None
         rows.append(avg_rand)
 
-        for pol in ("optimized_fixed", "peak_hour", "optimized_oldest_first", "historical_change", "optimized_ml", "hindsight_oracle"):
+        for pol in policies:
+            if pol == "random_fixed":
+                continue
             rows.append(_run_one_policy(pol, frac))
 
     meta = {
@@ -1452,6 +1477,7 @@ def run_corridor_study(
     if learning_df is not None:
         learning_df.to_csv(output_dir / "learning_curve.csv", index=False)
 
+    chosen_artifact.update({key: config[key] for key in ("corridors_version", "graph_version")})
     dump(chosen_artifact, output_dir / "selected_model.joblib")
 
     if plot:

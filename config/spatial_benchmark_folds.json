@@ -1,0 +1,62 @@
+{
+  "corridors_version": "beirut-corridors-v1-dbc5b29f58d6",
+  "graph_version": "road-graph-d1cc397e0fd2d66355636eef9ff1abcc9506de92425c70382da7b04f3af53cdf",
+  "held_spines": [
+    [
+      "c01_north_coastal",
+      "c07_mkalles",
+      "c10_inland_northeast",
+      "g05_art",
+      "g07_art",
+      "g11_art",
+      "g16_art",
+      "g24_art",
+      "g41_tert"
+    ],
+    [
+      "c08_mazraa",
+      "c09_inland_south",
+      "c11_emile_lahoud",
+      "g01_art",
+      "g06_art",
+      "g10_art",
+      "g15_art",
+      "g23_art",
+      "g33_tert",
+      "g38_tert"
+    ],
+    [
+      "c05_damascus_rd",
+      "c06_achrafieh",
+      "c15_sea_rd_bikfaya",
+      "g02_art",
+      "g08_art",
+      "g14_art",
+      "g22_art",
+      "g32_tert",
+      "g36_tert"
+    ],
+    [
+      "c03_ring_hamra",
+      "c04_corniche_seaside",
+      "c13_hadi_nasrallah",
+      "g03_art",
+      "g09_art",
+      "g13_art",
+      "g19_art",
+      "g34_tert",
+      "g39_tert"
+    ],
+    [
+      "c02_south_airport",
+      "c12_metn_express",
+      "c14_verdun_badaro",
+      "g04_art",
+      "g12_art",
+      "g17_art",
+      "g18_art",
+      "g30_tert",
+      "g37_tert"
+    ]
+  ]
+}

@@ -218,6 +218,81 @@ class ApiServerTests(unittest.TestCase):
         self.assertEqual(caught.exception.code, 422)
         caught.exception.close()
 
+    def test_repeated_requests_and_failure_recovery(self) -> None:
+        from traffic_sensing.api import DEFAULT_CORRIDORS_CONFIG, midpoint_catalog
+
+        config = json.loads(DEFAULT_CORRIDORS_CONFIG.read_text(encoding="utf-8"))
+        leg_id, probe = next(iter(midpoint_catalog(config).items()))
+        lon, lat = probe["point"]
+        base_item = {
+            "corridor_id": "c01_north_coastal_inbound",
+            "age_minutes": 45.0,
+            "last_delay_ratio": 1.4,
+            "last_speed_kph": 26.0,
+            "last_delay_delta": 0.1,
+            "last_tier": 1,
+            "hour_beirut": 8.5,
+            "day_of_week": 2,
+            "is_weekend": 0,
+        }
+        # 20 consecutive scheduling + spatial requests succeed cleanly
+        for i in range(10):
+            st_s, sched = _http_json(
+                f"{self.base_url}/predict/schedule",
+                {"budget_calls": 1, "corridors": [{**base_item, "age_minutes": 10.0 + i}]},
+            )
+            self.assertEqual(st_s, 200)
+            self.assertEqual(len(sched["selected_to_poll"]), 1)
+
+            st_p, spat = _http_json(
+                f"{self.base_url}/predict/spatial",
+                {"lat": lat, "lon": lon, "highway": probe["highway"], "live_leg_delays": {leg_id: 1.5}},
+            )
+            self.assertEqual(st_p, 200)
+            self.assertEqual(spat["status"], "INFERRED")
+
+        # Stale probe -> abstains cleanly; fresh probe immediately afterward -> recovers to INFERRED
+        _, stale = _http_json(
+            f"{self.base_url}/predict/spatial",
+            {"lat": lat, "lon": lon, "highway": probe["highway"], "live_leg_delays": {leg_id: 1.7}, "leg_ages_minutes": {leg_id: 61}},
+        )
+        self.assertEqual(stale["status"], "NO_USABLE_PROBES")
+        _, recovered = _http_json(
+            f"{self.base_url}/predict/spatial",
+            {"lat": lat, "lon": lon, "highway": probe["highway"], "live_leg_delays": {leg_id: 1.7}, "leg_ages_minutes": {leg_id: 5}},
+        )
+        self.assertEqual(recovered["status"], "INFERRED")
+        self.assertEqual(recovered["congestion_tier"], 2)
+
+        # Malformed request (422) does not poison server state; next valid call recovers
+        bad_req = urllib.request.Request(
+            f"{self.base_url}/predict/spatial",
+            data=b'{"lat": NaN, "lon": 35.5}',
+            headers={"Content-Type": "application/json"},
+        )
+        with self.assertRaises(HTTPError) as err:
+            urllib.request.urlopen(bad_req, timeout=5)
+        self.assertEqual(err.exception.code, 422)
+        err.exception.close()
+
+        st_ok, h = _http_json(f"{self.base_url}/health")
+        self.assertEqual(st_ok, 200)
+        self.assertTrue(h["model_loaded"])
+
+    def test_exported_map_contains_monitoring_panel(self) -> None:
+        from traffic_sensing.corridor_map_export import _build_html_page
+
+        html = _build_html_page(has_local_vendor=False)
+        for token in (
+            "Greater Beirut Corridors",
+            "replay-budget",
+            "replay-policy",
+            "toggle-api-probe",
+            "/predict/spatial",
+            "Archived replay simulation",
+        ):
+            self.assertIn(token, html)
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -1,5 +1,5 @@
 {
-  "input_revision": "47e2aff6063b3d39de8fa21381a0cc8449d371c4",
+  "input_revision": "1003d900a5d03f786a4ff360489bf00a7ea14a2e",
   "graph_version": "road-graph-d1cc397e0fd2d66355636eef9ff1abcc9506de92425c70382da7b04f3af53cdf",
   "corridors_version": "beirut-corridors-v1-dbc5b29f58d6",
   "holdouts": [
@@ -77,30 +77,32 @@
         "g39_tert_northbound": "shared_undirected_node_pair",
         "g41_tert_southbound": "shared_directed_edge"
       },
-      "model": "random_forest__core",
-      "selection": "Simplest eligible candidate within max(0.002, val_daily_se=0.00200) of best val Brier",
+      "model": "hist_gbdt__history",
+      "selection": "Simplest eligible candidate within max(0.002, val_daily_se=0.00274) of best val Brier",
       "source_legs": 27,
       "split": {
         "mode": "auto_local_days",
-        "total_local_dates": 7,
+        "total_local_dates": 9,
         "train_dates": [
           "2026-11-24",
           "2026-11-25",
           "2026-11-26",
-          "2026-11-27"
-        ],
-        "val_dates": [
+          "2026-11-27",
           "2026-11-28"
         ],
-        "test_dates": [
+        "val_dates": [
           "2026-11-29",
           "2026-11-30"
+        ],
+        "test_dates": [
+          "2026-12-01",
+          "2026-12-02"
         ]
       },
-      "test_sweeps": 37,
+      "test_sweeps": 52,
       "full_calls": {
-        "2026-11-29": 104,
-        "2026-11-30": 44
+        "2026-12-01": 104,
+        "2026-12-02": 104
       }
     }
   ],

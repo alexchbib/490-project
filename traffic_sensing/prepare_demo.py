@@ -10,7 +10,7 @@ from .road_graph import DEFAULT_GRAPH
 from .spatial_inference import run_spatial_inference
 
 
-DEMO_DATA_REF = "47e2aff6063b3d39de8fa21381a0cc8449d371c4"
+DEMO_DATA_REF = "1003d900a5d03f786a4ff360489bf00a7ea14a2e"
 
 
 def main() -> None:
@@ -34,7 +34,8 @@ def main() -> None:
         run_spatial_inference(**inputs, output_dir=spatial, route_audit_path=audit)
         print("Exporting the interactive map", flush=True)
         export_corridor_map(**inputs, output_dir=args.output / "beirut_corridor_map",
-                            spatial_report=spatial / "report.json", route_audit=audit)
+                            spatial_report=spatial / "report.json", route_audit=audit,
+                            policy_comparison=args.output / "corridor_study" / "policy_comparison.csv")
     except (OSError, ValueError) as error:
         parser.error(f"{error}. Fetch the pinned collection archive or supply an authorized local copy with --data-dir.")
 

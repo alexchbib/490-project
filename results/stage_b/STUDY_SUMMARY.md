@@ -1,52 +1,52 @@
 # Greater Beirut Directed-Corridor Traffic Study
 
 - **Corridors Version:** `beirut-corridors-v1-dbc5b29f58d6` (61 directed routes, 433 legs, 508.05 km)
-- **Selected Model:** `hist_gbdt__core` (sufficient data: `True`)
-- **Held-Out Test Brier:** `0.1601` vs. Constant Prior `0.23516`
+- **Selected Model:** `hist_gbdt__history` (sufficient data: `True`)
+- **Held-Out Test Brier:** `0.13918` vs. Constant Prior `0.24136`
 
 ## Policy Budget Tradeoff (Time-Weighted on Held-Out Test)
 
 | Budget | Policy | API Calls | Outdated Rate | ETA MAE (s) | 60m Freshness |
 | ---: | --- | ---: | ---: | ---: | ---: |
-| 10% | random_fixed | 226.0 | 50.0% | 26.3 | 10.2% |
-| 10% | optimized_fixed | 226 | 48.2% | 26.3 | 10.5% |
-| 10% | peak_hour | 226 | 51.0% | 26.9 | 10.5% |
-| 10% | optimized_oldest_first | 226 | 47.5% | 24.5 | 11.0% |
-| 10% | historical_change | 226 | 50.6% | 26.3 | 10.6% |
-| 10% | optimized_ml | 226 | 45.8% | 21.5 | 11.9% |
-| 10% | hindsight_oracle | 226 | 42.1% | 19.9 | 11.6% |
-| 20% | random_fixed | 451.0 | 35.1% | 18.0 | 20.4% |
-| 20% | optimized_fixed | 451 | 32.9% | 16.8 | 20.6% |
-| 20% | peak_hour | 451 | 39.4% | 19.7 | 20.8% |
-| 20% | optimized_oldest_first | 451 | 35.3% | 18.6 | 20.3% |
-| 20% | historical_change | 451 | 39.8% | 21.2 | 18.7% |
-| 20% | optimized_ml | 451 | 32.0% | 15.0 | 21.9% |
-| 20% | hindsight_oracle | 451 | 26.9% | 13.8 | 21.5% |
-| 35% | random_fixed | 790.0 | 21.8% | 10.9 | 35.8% |
-| 35% | optimized_fixed | 790 | 19.6% | 10.8 | 35.9% |
-| 35% | peak_hour | 790 | 30.9% | 14.5 | 35.4% |
-| 35% | optimized_oldest_first | 790 | 24.4% | 13.3 | 31.5% |
-| 35% | historical_change | 790 | 25.7% | 14.4 | 30.2% |
-| 35% | optimized_ml | 790 | 19.5% | 9.9 | 35.4% |
-| 35% | hindsight_oracle | 790 | 14.2% | 8.7 | 34.1% |
-| 50% | random_fixed | 1129.0 | 12.0% | 6.7 | 51.1% |
-| 50% | optimized_fixed | 1129 | 10.8% | 6.9 | 51.2% |
-| 50% | peak_hour | 1129 | 24.2% | 11.2 | 41.1% |
-| 50% | optimized_oldest_first | 1129 | 14.5% | 8.8 | 40.9% |
-| 50% | historical_change | 1129 | 15.8% | 9.9 | 40.7% |
-| 50% | optimized_ml | 1129 | 11.3% | 6.7 | 45.7% |
-| 50% | hindsight_oracle | 1129 | 6.4% | 5.2 | 45.1% |
-| 75% | random_fixed | 1693.0 | 6.0% | 3.3 | 60.7% |
-| 75% | optimized_fixed | 1693 | 5.1% | 3.3 | 60.9% |
-| 75% | peak_hour | 1693 | 10.5% | 5.6 | 51.0% |
-| 75% | optimized_oldest_first | 1693 | 5.4% | 3.3 | 61.0% |
-| 75% | historical_change | 1693 | 5.8% | 3.5 | 58.6% |
-| 75% | optimized_ml | 1693 | 3.9% | 2.5 | 60.1% |
-| 75% | hindsight_oracle | 1693 | 1.7% | 1.5 | 60.5% |
-| 100% | random_fixed | 2257.0 | 0.0% | 0.0 | 70.2% |
-| 100% | optimized_fixed | 2257 | 0.0% | 0.0 | 70.2% |
-| 100% | peak_hour | 2257 | 0.0% | 0.0 | 70.2% |
-| 100% | optimized_oldest_first | 2257 | 0.0% | 0.0 | 70.2% |
-| 100% | historical_change | 2257 | 0.0% | 0.0 | 70.2% |
-| 100% | optimized_ml | 2257 | 0.0% | 0.0 | 70.2% |
-| 100% | hindsight_oracle | 2257 | 0.0% | 0.0 | 70.2% |
+| 10% | random_fixed | 318.0 | 53.3% | 39.9 | 11.0% |
+| 10% | optimized_fixed | 318 | 51.3% | 39.4 | 11.2% |
+| 10% | peak_hour | 318 | 53.1% | 40.7 | 11.2% |
+| 10% | optimized_oldest_first | 318 | 51.9% | 39.8 | 11.7% |
+| 10% | historical_change | 318 | 54.8% | 40.9 | 11.1% |
+| 10% | optimized_ml | 318 | 48.1% | 31.0 | 12.7% |
+| 10% | hindsight_oracle | 318 | 44.9% | 27.4 | 13.0% |
+| 20% | random_fixed | 634.0 | 36.7% | 24.0 | 22.0% |
+| 20% | optimized_fixed | 634 | 35.5% | 23.3 | 22.2% |
+| 20% | peak_hour | 634 | 40.6% | 26.9 | 22.2% |
+| 20% | optimized_oldest_first | 634 | 40.6% | 29.6 | 21.6% |
+| 20% | historical_change | 634 | 42.2% | 31.6 | 19.6% |
+| 20% | optimized_ml | 634 | 34.1% | 21.6 | 23.7% |
+| 20% | hindsight_oracle | 634 | 29.2% | 18.8 | 23.8% |
+| 35% | random_fixed | 1110.0 | 22.9% | 14.0 | 38.5% |
+| 35% | optimized_fixed | 1110 | 21.4% | 14.0 | 38.6% |
+| 35% | peak_hour | 1110 | 31.8% | 19.0 | 37.5% |
+| 35% | optimized_oldest_first | 1110 | 27.0% | 18.2 | 33.9% |
+| 35% | historical_change | 1110 | 27.1% | 19.4 | 32.2% |
+| 35% | optimized_ml | 1110 | 21.0% | 13.1 | 36.9% |
+| 35% | hindsight_oracle | 1110 | 15.2% | 10.9 | 37.5% |
+| 50% | random_fixed | 1586.0 | 13.0% | 8.5 | 55.0% |
+| 50% | optimized_fixed | 1586 | 12.1% | 8.5 | 55.0% |
+| 50% | peak_hour | 1586 | 23.5% | 13.8 | 43.6% |
+| 50% | optimized_oldest_first | 1586 | 17.8% | 12.8 | 43.7% |
+| 50% | historical_change | 1586 | 17.2% | 12.2 | 44.2% |
+| 50% | optimized_ml | 1586 | 12.6% | 8.3 | 48.5% |
+| 50% | hindsight_oracle | 1586 | 7.2% | 6.8 | 48.9% |
+| 75% | random_fixed | 2380.0 | 6.6% | 4.1 | 65.6% |
+| 75% | optimized_fixed | 2380 | 5.9% | 4.2 | 65.7% |
+| 75% | peak_hour | 2380 | 10.0% | 6.0 | 55.2% |
+| 75% | optimized_oldest_first | 2380 | 5.9% | 4.1 | 65.6% |
+| 75% | historical_change | 2380 | 5.5% | 3.9 | 63.9% |
+| 75% | optimized_ml | 2380 | 4.1% | 3.0 | 64.4% |
+| 75% | hindsight_oracle | 2380 | 1.6% | 2.0 | 65.2% |
+| 100% | random_fixed | 3172.0 | 0.0% | 0.0 | 76.1% |
+| 100% | optimized_fixed | 3172 | 0.0% | 0.0 | 76.1% |
+| 100% | peak_hour | 3172 | 0.0% | 0.0 | 76.1% |
+| 100% | optimized_oldest_first | 3172 | 0.0% | 0.0 | 76.1% |
+| 100% | historical_change | 3172 | 0.0% | 0.0 | 76.1% |
+| 100% | optimized_ml | 3172 | 0.0% | 0.0 | 76.1% |
+| 100% | hindsight_oracle | 3172 | 0.0% | 0.0 | 76.1% |

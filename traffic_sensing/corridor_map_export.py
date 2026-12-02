@@ -11,6 +11,7 @@ from __future__ import annotations
 
 import argparse
 from collections import defaultdict
+import csv
 import json
 import math
 from pathlib import Path
@@ -193,10 +194,35 @@ def _build_html_page(has_local_vendor: bool) -> str:
     filter: invert(100%) hue-rotate(180deg) brightness(92%) contrast(90%) grayscale(25%);
   }}
   .panel {{
-    position: fixed; top: 14px; right: 14px; z-index: 1000; width: 350px; max-width: calc(100vw - 28px);
-    background: rgba(15, 23, 42, 0.94); border: 1px solid rgba(148, 163, 184, 0.28);
+    position: fixed; top: 14px; right: 14px; z-index: 1000; width: 356px; max-width: calc(100vw - 28px);
+    max-height: calc(100vh - 28px); overflow-y: auto;
+    background: rgba(15, 23, 42, 0.95); border: 1px solid rgba(148, 163, 184, 0.28);
     border-radius: 10px; padding: 14px 16px; box-shadow: 0 10px 25px rgba(0,0,0,0.5);
   }}
+  .ctrl-card {{
+    margin-top: 10px; padding: 9px 10px; border-radius: 8px;
+    background: rgba(30, 41, 59, 0.85); border: 1px solid rgba(56, 189, 248, 0.25);
+  }}
+  .ctrl-card h3 {{
+    margin: 0 0 4px; font-size: 11px; text-transform: uppercase; letter-spacing: 0.05em; color: #38bdf8;
+    display: flex; justify-content: space-between; align-items: center;
+  }}
+  .sim-badge {{
+    font-size: 9.5px; padding: 2px 6px; border-radius: 999px; font-weight: 600;
+    background: rgba(56, 189, 248, 0.15); color: #7dd3fc; border: 1px solid rgba(56, 189, 248, 0.35);
+  }}
+  .sla-pill {{
+    margin-top: 6px; padding: 4px 8px; border-radius: 5px; font-size: 10.5px; font-weight: 600; text-align: center;
+  }}
+  .sla-pass {{ background: rgba(34, 197, 94, 0.16); color: #86efac; border: 1px solid rgba(34, 197, 94, 0.35); }}
+  .sla-fail {{ background: rgba(239, 68, 68, 0.16); color: #fca5a5; border: 1px solid rgba(239, 68, 68, 0.35); }}
+  .probe-row {{ display: flex; gap: 6px; margin-top: 6px; align-items: center; }}
+  .probe-row select {{ flex: 1; }}
+  .probe-btn {{
+    background: #0284c7; color: #ffffff; border: 0; border-radius: 6px; padding: 6px 9px; font-size: 11px;
+    font-weight: 600; cursor: pointer; white-space: nowrap;
+  }}
+  .probe-btn.active {{ background: #16a34a; }}
   .panel h2 {{ margin: 0 0 6px; font-size: 15px; color: #38bdf8; }}
   .panel label.field {{ display: block; font-size: 11px; color: #94a3b8; margin-top: 8px; margin-bottom: 3px; text-transform: uppercase; letter-spacing: 0.04em; }}
   .panel select, .panel input[type=range] {{ width: 100%; box-sizing: border-box; background: #1e293b; color: #f8fafc; border: 1px solid #334155; border-radius: 6px; padding: 6px 8px; font-size: 12px; }}
@@ -253,6 +279,49 @@ def _build_html_page(has_local_vendor: bool) -> str:
     <button id="toggle-theme" class="theme-btn" type="button">Basemap: Dark</button>
   </div>
   <div id="baseline-note" class="baseline-note" style="display:none;"></div>
+  <div class="ctrl-card" id="monitoring-panel">
+    <h3>Monitoring Control <span class="sim-badge">Replay Simulation</span></h3>
+    <div style="font-size:10.5px;color:#94a3b8;line-height:1.35;">Archived replay simulation (zero live Mapbox requests).</div>
+    <label class="field" for="replay-budget">Polling Budget</label>
+    <select id="replay-budget">
+      <option value="1.0" selected>100% — Full Archive (47,580 calls/30d)</option>
+      <option value="0.75">75% Budget (35,685 calls/30d)</option>
+      <option value="0.5">50% Budget (23,790 calls/30d)</option>
+      <option value="0.35">35% Study Target (16,653 calls/30d)</option>
+      <option value="0.2">20% Tight Budget (9,516 calls/30d)</option>
+      <option value="0.1">10% Minimal Budget (4,758 calls/30d)</option>
+    </select>
+    <label class="field" for="replay-policy">Scheduling Policy</label>
+    <select id="replay-policy">
+      <option value="optimized_fixed">Optimized Fixed Rotation</option>
+      <option value="optimized_ml">Optimized ML (HistGBDT + 3h Sentinel)</option>
+      <option value="optimized_oldest_first">Oldest First (Length x Age)</option>
+      <option value="historical_change">Historical Change Weights</option>
+      <option value="peak_hour">Peak-Hour Rule (3x Rush)</option>
+      <option value="random_fixed">Random Fixed Rotation</option>
+    </select>
+    <div class="stats-grid" style="margin-top:7px;">
+      <div class="stat-box"><div class="stat-label">Scheduled Requests / 30d</div><div class="stat-val" id="sim-monthly">47,580</div></div>
+      <div class="stat-box"><div class="stat-label">Request Reduction</div><div class="stat-val" id="sim-reduction">0%</div></div>
+      <div class="stat-box"><div class="stat-label">Replay Outdated / Unk</div><div class="stat-val" id="sim-outdated">--</div></div>
+      <div class="stat-box"><div class="stat-label">Conditional ETA MAE</div><div class="stat-val" id="sim-mae">--</div></div>
+    </div>
+    <div id="sim-sla-pill" class="sla-pill sla-pass" style="display:none;"></div>
+  </div>
+  <div class="ctrl-card" id="spatial-inspector">
+    <h3>API Spatial Query <span class="sim-badge">POST /predict/spatial</span></h3>
+    <div style="font-size:10.5px;color:#94a3b8;line-height:1.35;">Select road class, toggle click mode, then click Beirut to test live inference or refusal.</div>
+    <div class="probe-row">
+      <select id="api-highway">
+        <option value="primary">primary (arterial)</option>
+        <option value="trunk">trunk (highway)</option>
+        <option value="secondary">secondary (arterial)</option>
+        <option value="tertiary">tertiary (collector)</option>
+        <option value="residential">residential (abstain test)</option>
+      </select>
+      <button id="toggle-api-probe" class="probe-btn" type="button">Query on Click: OFF</button>
+    </div>
+  </div>
 </div>
 <div class="legend">
   <div style="font-weight:700;margin-bottom:4px;color:#38bdf8;">Delay Ratio (vs. Baseline)</div>
@@ -279,6 +348,49 @@ let geoBase = null;
 let snapData = null;
 let unmonData = null;
 let currentSnap = null;
+let currentSnapIdx = 0;
+let apiClickActive = false;
+
+function simulatedActiveCorridorSet(budgetFrac, snapIdx, policyName) {{
+  if (!geoBase || budgetFrac >= 0.999) return null;
+  const cids = [...new Set(geoBase.features.map(f => f.properties.corridor_id))].sort();
+  const k = Math.max(1, Math.round(cids.length * budgetFrac));
+  const shift = (policyName === "optimized_ml" ? 17 : policyName === "peak_hour" ? 9 : 1) * snapIdx;
+  const start = ((shift % cids.length) + cids.length) % cids.length;
+  const active = new Set();
+  for (let i = 0; i < k; i++) active.add(cids[(start + i) % cids.length]);
+  return active;
+}}
+
+function updateMonitoringPanel() {{
+  const bSel = document.getElementById("replay-budget");
+  const pSel = document.getElementById("replay-policy");
+  if (!bSel || !pSel) return;
+  const bVal = bSel.value;
+  const bNum = Number(bVal);
+  const pVal = pSel.value;
+  const full30d = (snapData && snapData.replay_policy_summary && snapData.replay_policy_summary.full_30d_calls) || 47580;
+  document.getElementById("sim-monthly").textContent = Math.round(full30d * bNum).toLocaleString();
+  document.getElementById("sim-reduction").textContent = `${{Math.round((1 - bNum) * 100)}}%`;
+  const byBudget = snapData && snapData.replay_policy_summary && snapData.replay_policy_summary.by_budget;
+  const rec = byBudget && byBudget[bVal] ? byBudget[bVal][pVal] : null;
+  const outEl = document.getElementById("sim-outdated");
+  const maeEl = document.getElementById("sim-mae");
+  const pill = document.getElementById("sim-sla-pill");
+  if (rec) {{
+    outEl.textContent = `${{rec.outdated_pct.toFixed(1)}}%`;
+    maeEl.textContent = `${{rec.eta_mae_sec.toFixed(1)}} s`;
+    const pass = rec.outdated_pct <= 25.0 && rec.eta_mae_sec <= 15.0;
+    pill.style.display = "block";
+    pill.className = "sla-pill " + (pass ? "sla-pass" : "sla-fail");
+    const caught = rec.within_60m_pct != null ? ` · ${{rec.within_60m_pct.toFixed(1)}}% caught <=60m` : "";
+    pill.textContent = (pass ? "Meets study limits (<=25%, <=15s)" : "Exceeds study limit") + caught;
+  }} else {{
+    outEl.textContent = "--";
+    maeEl.textContent = "--";
+    pill.style.display = "none";
+  }}
+}}
 
 function classifyTier(dr) {{
   if (dr < 1.20) return 0;
@@ -365,7 +477,12 @@ function renderSnapshot(idx) {{
   if (!geoBase || !snapData) return;
   const snap = snapData.snapshots[idx];
   currentSnap = snap;
+  currentSnapIdx = idx;
   const filterCid = document.getElementById("corridor-filter").value;
+  const budgetFrac = Number((document.getElementById("replay-budget") || {{ value: "1.0" }}).value);
+  const policyName = (document.getElementById("replay-policy") || {{ value: "optimized_fixed" }}).value;
+  const activeSet = simulatedActiveCorridorSet(budgetFrac, idx, policyName);
+  updateMonitoringPanel();
   document.getElementById("snap-select").value = String(idx);
   document.getElementById("snap-slider").value = String(idx);
 
@@ -377,28 +494,36 @@ function renderSnapshot(idx) {{
     style: (f) => {{
       const rec = snap.legs[f.properties.leg_id];
       const color = rec && !rec.detour_flag ? (TIER_COLORS[rec.tier] || "#94a3b8") : "#94a3b8";
-      return {{ color, weight: 4.4, opacity: 0.92 }};
+      const simDeferred = activeSet && !activeSet.has(f.properties.corridor_id);
+      return {{
+        color,
+        weight: simDeferred ? 3.0 : 4.4,
+        opacity: simDeferred ? 0.35 : 0.92,
+        dashArray: simDeferred ? "6, 4" : null,
+      }};
     }},
     onEachFeature: (f, layer) => {{
       const p = f.properties;
       const rec = snap.legs[p.leg_id];
+      const simDeferred = activeSet && !activeSet.has(p.corridor_id);
       if (rec && rec.detour_flag) detours += 1;
       if (rec && !rec.detour_flag) {{
         if (rec.live_speed_kph != null) speeds.push(rec.live_speed_kph);
         if (rec.live_probe_pct != null) probes.push(rec.live_probe_pct);
       }}
+      const simTag = simDeferred ? `<br><i>Simulation: Deferred to cache at ${{Math.round(budgetFrac * 100)}}% slot budget</i>` : "";
       const body = rec && rec.detour_flag
-        ? `<b>${{p.corridor_id}}</b><br>State: <b>Unknown</b> (observation failed route checks).`
+        ? `<b>${{p.corridor_id}}</b><br>State: <b>Unknown</b> (observation failed route checks).${{simTag}}`
         : rec
         ? `<b>${{p.corridor_id}}</b> (Leg ${{p.leg_index}})<br>` +
           `Highway: ${{p.dominant_highway}}<br>` +
           `Recorded duration: <b>${{rec.duration_sec}}s</b> (Baseline: ${{rec.baseline_ff_sec}}s, ${{rec.baseline_source}})<br>` +
           `Delay Ratio: <b>${{rec.delay_ratio}}x</b> | Speed: <b>${{rec.live_speed_kph}} km/h</b><br>` +
           `Distance: ${{rec.distance_m}}m (Exp: ${{p.expected_distance_m}}m)<br>` +
-          `Known congestion annotations: ${{rec.live_probe_pct != null ? Math.round(rec.live_probe_pct * 100) + "%" : "n/a"}}`
+          `Known congestion annotations: ${{rec.live_probe_pct != null ? Math.round(rec.live_probe_pct * 100) + "%" : "n/a"}}${{simTag}}`
         : `<b>${{p.corridor_id}}</b><br>No observation in this snapshot.`;
       layer.bindPopup(body);
-      layer.bindTooltip(`${{p.corridor_id}} | ${{rec && !rec.detour_flag ? rec.live_speed_kph + " km/h (" + rec.delay_ratio + "x)" : "Unknown"}}`);
+      layer.bindTooltip(`${{p.corridor_id}} | ${{rec && !rec.detour_flag ? rec.live_speed_kph + " km/h (" + rec.delay_ratio + "x)" : "Unknown"}}${{simDeferred ? " [cached]" : ""}}`);
     }}
   }}).addTo(map);
   if (unmonitoredLayer && map.hasLayer(unmonitoredLayer)) {{
@@ -476,6 +601,47 @@ Promise.all([
     sel.addEventListener("change", () => renderSnapshot(Number(sel.value)));
     slider.addEventListener("input", () => renderSnapshot(Number(slider.value)));
     cFilter.addEventListener("change", () => renderSnapshot(Number(sel.value)));
+    document.getElementById("replay-budget").addEventListener("change", () => renderSnapshot(currentSnapIdx));
+    document.getElementById("replay-policy").addEventListener("change", () => renderSnapshot(currentSnapIdx));
+    const probeBtn = document.getElementById("toggle-api-probe");
+    probeBtn.addEventListener("click", () => {{
+      apiClickActive = !apiClickActive;
+      probeBtn.classList.toggle("active", apiClickActive);
+      probeBtn.textContent = apiClickActive ? "Query on Click: ON" : "Query on Click: OFF";
+    }});
+    map.on("click", (ev) => {{
+      if (!apiClickActive) return;
+      const hw = document.getElementById("api-highway").value;
+      fetch("/predict/spatial", {{
+        method: "POST",
+        headers: {{ "Content-Type": "application/json" }},
+        body: JSON.stringify({{
+          lat: Number(ev.latlng.lat.toFixed(6)),
+          lon: Number(ev.latlng.lng.toFixed(6)),
+          highway: hw,
+          snapshot_index: currentSnapIdx
+        }})
+      }})
+        .then(r => r.json())
+        .then(res => {{
+          const ok = res.status === "INFERRED";
+          const color = ok ? "#15803d" : "#b91c1c";
+          const legsHtml = (res.contributing_legs || []).map(l =>
+            `&bull; ${{l.corridor_id}} (${{l.distance_m}}m, w=${{l.weight}}, ${{l.observed_delay_ratio}}x)`
+          ).join("<br>");
+          const detail = ok
+            ? `Delay Ratio: <b>${{res.estimated_delay_ratio}}x</b> (${{res.congestion_label}})<br>Nearest Probe: ${{res.nearest_probe_m}} m<br>${{legsHtml}}`
+            : `Abstained cleanly (${{res.highway}}, r=${{res.search_radius_m}}m).`;
+          L.popup().setLatLng(ev.latlng).setContent(
+            `<b style="color:${{color}};">API: ${{res.status}}</b><br>${{detail}}`
+          ).openOn(map);
+        }})
+        .catch(() => {{
+          L.popup().setLatLng(ev.latlng).setContent(
+            "<b>API endpoint unreachable</b><br>Serve via <code>uvicorn traffic_sensing.api:app</code> or <code>docker compose up</code> to enable live /predict/spatial queries."
+          ).openOn(map);
+        }});
+    }});
     renderBaselineNote(snaps.baseline_summary, si);
     renderSnapshot(Math.max(0, snaps.snapshots.length - 1));
   }})
@@ -484,6 +650,32 @@ Promise.all([
 </body>
 </html>
 """
+
+
+def _load_replay_policy_summary(policy_comparison_path: Path | None) -> dict[str, Any] | None:
+    """Parse Stage B policy_comparison.csv into a compact lookup for the UI monitoring control panel."""
+    if policy_comparison_path is None:
+        return None
+    path = Path(policy_comparison_path)
+    if not path.is_file():
+        return None
+    by_budget: dict[str, dict[str, Any]] = defaultdict(dict)
+    with path.open(newline="", encoding="utf-8") as stream:
+        for row in csv.DictReader(stream):
+            b_key = str(float(row["budget_fraction"]))
+            pol = str(row["policy"])
+            within_raw = row.get("change_detected_within_60m_pct")
+            by_budget[b_key][pol] = {
+                "outdated_pct": round(100.0 * float(row["time_weighted_outdated_rate"]), 2),
+                "eta_mae_sec": round(float(row["eta_mae_sec"]), 2),
+                "mean_detection_delay_min": round(float(row["mean_detection_delay_min"]), 1),
+                "within_60m_pct": round(100.0 * float(within_raw), 2) if within_raw not in (None, "") else None,
+            }
+    return {
+        "full_30d_calls": 47580,
+        "study_limits": {"max_outdated_pct": 25.0, "max_eta_mae_sec": 15.0},
+        "by_budget": dict(by_budget),
+    }
 
 
 def export_corridor_map(
@@ -495,6 +687,7 @@ def export_corridor_map(
     spatial_report: Path | None = None,
     spatial_radius_m: float | None = None,
     route_audit: Path | None = None,
+    policy_comparison: Path | None = None,
 ) -> dict[str, Any]:
     """Export interactive Beirut corridor GeoJSON, unmonitored road context, snapshots JSON, and HTML viewer."""
     config, obs_df, weather_df = load_corridor_dataset(config_path, data_dir, git_ref, route_audit=route_audit)
@@ -639,6 +832,7 @@ def export_corridor_map(
                 "graph_version": config["graph_version"],
                 "baseline_summary": baseline_summary,
                 "spatial_inference": spatial_meta,
+                "replay_policy_summary": _load_replay_policy_summary(policy_comparison),
                 "snapshots": snapshots_list,
             }
         ),

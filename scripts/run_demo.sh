@@ -2,7 +2,7 @@
 set -eu
 
 cd "$(dirname "$0")/.."
-data_ref=47e2aff6063b3d39de8fa21381a0cc8449d371c4
+data_ref=1003d900a5d03f786a4ff360489bf00a7ea14a2e
 archive_root=outputs/demo_reference
 archive_path=data/beirut_corridors_live
 

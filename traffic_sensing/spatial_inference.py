@@ -782,6 +782,7 @@ def _evaluate_predictions(
 
 
 def _fit_residual_gbdt(X_tr: np.ndarray, y_tr: np.ndarray) -> HistGradientBoostingRegressor:
+    """Fit a residual GBDT, zero-filling any all-NaN column that breaks quantile binning."""
     gbdt = HistGradientBoostingRegressor(
         max_depth=4,
         max_iter=150,
@@ -790,7 +791,11 @@ def _fit_residual_gbdt(X_tr: np.ndarray, y_tr: np.ndarray) -> HistGradientBoosti
         l2_regularization=2.0,
         random_state=42,
     )
-    gbdt.fit(X_tr, y_tr - X_tr[:, 0])
+    all_nan = np.all(np.isnan(X_tr), axis=0)
+    X_fit = X_tr.copy() if np.any(all_nan) else X_tr
+    if np.any(all_nan):
+        X_fit[:, all_nan] = 0.0
+    gbdt.fit(X_fit, y_tr - X_tr[:, 0])
     return gbdt
 
 

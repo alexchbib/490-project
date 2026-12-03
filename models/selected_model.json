@@ -1,0 +1,24 @@
+{
+  "file": "selected_model.joblib",
+  "sha256": "eb68b3fe8d6226940f4432e74d3bd5480bb97c6f2c8838c38abc4abe20ee8617",
+  "candidate_id": "hist_gbdt__history",
+  "model_family": "hist_gbdt",
+  "feature_set": "history",
+  "train_before": "2026-11-28T22:00:00+00:00",
+  "test_from": "2026-11-30T22:00:00+00:00",
+  "corridors_version": "beirut-corridors-v1-dbc5b29f58d6",
+  "graph_version": "road-graph-d1cc397e0fd2d66355636eef9ff1abcc9506de92425c70382da7b04f3af53cdf",
+  "data_ref": "1003d900a5d03f786a4ff360489bf00a7ea14a2e",
+  "code_ref": "e098f542fa93a13b0985dcad38b7bb43111d3982",
+  "trained_with": {
+    "python": "3.13.7",
+    "scikit-learn": "1.9.1",
+    "numpy": "2.5.4",
+    "pandas": "3.1.1",
+    "scipy": "1.16.2",
+    "joblib": "1.6.0"
+  },
+  "published_results": "results/stage_b/",
+  "reproduction_check": "python -m traffic_sensing.scheduling_decision replays the archive with this file and keeps a policy's decision only if every column of its results/stage_b/policy_comparison.csv row is reproduced; all five operating policies match at all six budgets.",
+  "note": "Trained once by the team (Dec 2 freeze). Retraining (prepare_demo --retrain) writes a separate model and is not bit-identical; serving always uses this file."
+}

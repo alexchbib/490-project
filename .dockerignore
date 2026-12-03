@@ -18,3 +18,6 @@ results/*
 !results/stage_b
 results/stage_b/*
 !results/stage_b/policy_comparison.csv
+!results/stage_c
+results/stage_c/*
+!results/stage_c/report.json

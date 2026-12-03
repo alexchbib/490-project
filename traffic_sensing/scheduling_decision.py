@@ -7,7 +7,7 @@ Zero provider requests are made.
 
 Example:
     python -m traffic_sensing.scheduling_decision --git-ref 1003d900a5d03f786a4ff360489bf00a7ea14a2e \
-        --route-audit outputs/demo_audit/routes.csv --model outputs/corridor_study/selected_model.joblib \
+        --route-audit outputs/demo_audit/routes.csv --model models/selected_model.joblib \
         --published results/stage_b/policy_comparison.csv --output outputs/scheduling_decision.json
 """
 
@@ -15,6 +15,7 @@ from __future__ import annotations
 
 import argparse
 import csv
+import hashlib
 import json
 import math
 from pathlib import Path
@@ -38,10 +39,22 @@ from .corridor_study import (
 REPO_ROOT = Path(__file__).resolve().parent.parent
 DEFAULT_PUBLISHED = REPO_ROOT / "results" / "stage_b" / "policy_comparison.csv"
 DEFAULT_OUTPUT = REPO_ROOT / "outputs" / "scheduling_decision.json"
+DEFAULT_MODEL = REPO_ROOT / "models" / "selected_model.joblib"
 DEFAULT_DECISION_AT = "2026-12-02T08:07:00+02:00"
 DEFAULT_BUDGETS = (0.10, 0.20, 0.35, 0.50, 0.75, 1.00)
 DECISION_POLICIES = ("optimized_ml", "optimized_fixed", "peak_hour", "optimized_oldest_first", "historical_change")
 MAX_SNAPSHOT_OFFSET = pd.Timedelta(minutes=15)
+
+
+def repo_relative(path: Path | str) -> str:
+    """POSIX path relative to the repository when inside it, so exports carry no machine-specific prefix."""
+    resolved = Path(path).resolve()
+    try:
+        return resolved.relative_to(REPO_ROOT).as_posix()
+    except ValueError:
+        return resolved.name
+
+
 UNREPRESENTABLE_POLICIES = {
     "random_fixed": "The published aggregate averages five random seeds, so no single decision represents it.",
 }
@@ -300,7 +313,7 @@ def export_scheduling_decision(
         "kind": "archived_stage_b_scheduling_decision",
         "note": "Offline replay of the saved archive with the Stage B replay implementation; "
                 "zero live provider requests.",
-        "data_source": {"git_ref": git_ref, "data_dir": None if data_dir is None else str(data_dir)},
+        "data_source": {"git_ref": git_ref, "data_dir": None if data_dir is None else repo_relative(data_dir)},
         "corridors_version": config["corridors_version"],
         "graph_version": config["graph_version"],
         "split": {"train_before": train_before.isoformat(), "test_from": test_from.isoformat(), **split_meta},
@@ -309,9 +322,10 @@ def export_scheduling_decision(
         "decision_at": _js_time(snapshot_at),
         "decision_at_beirut": snapshot_at.tz_convert(LOCAL_TZ).strftime("%Y-%m-%d %H:%M"),
         "stage_b_model": None if model is None else {
-            key: model.get(key) for key in ("candidate_id", "feature_set", "train_before", "test_from")
+            **{key: model.get(key) for key in ("candidate_id", "feature_set", "train_before", "test_from")},
+            "sha256": hashlib.sha256(Path(model_path).read_bytes()).hexdigest(),
         },
-        "published_reference": str(published_policy_comparison),
+        "published_reference": repo_relative(published_policy_comparison),
         "default_budget": default_budget,
         "default_policy": default_policy,
         "decisions": decisions,
@@ -330,7 +344,8 @@ def main() -> None:
     source.add_argument("--git-ref")
     parser.add_argument("--config", type=Path, default=DEFAULT_CORRIDORS_CONFIG)
     parser.add_argument("--route-audit", type=Path)
-    parser.add_argument("--model", type=Path, help="Saved Stage B selected_model.joblib for the same archive")
+    parser.add_argument("--model", type=Path, default=DEFAULT_MODEL,
+                        help="Saved Stage B selected_model.joblib for the same archive (default: the final model)")
     parser.add_argument("--published", type=Path, default=DEFAULT_PUBLISHED)
     parser.add_argument("--decision-at", default=DEFAULT_DECISION_AT)
     parser.add_argument("--output", type=Path, default=DEFAULT_OUTPUT)

@@ -10,6 +10,7 @@ Run locally:
 from __future__ import annotations
 
 from contextlib import asynccontextmanager
+import hashlib
 import json
 import math
 import os
@@ -34,21 +35,41 @@ from .spatial_inference import (
 )
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
+# Shipped defaults: the final model (models/), the committed Stage C report (results/), and the
+# ready-built map (serving/). Regenerated artifacts under outputs/ are used only when pointed to.
 DEFAULT_MODEL_PATH = Path(
-    os.environ.get("MODEL_PATH", REPO_ROOT / "outputs" / "corridor_study" / "selected_model.joblib")
+    os.environ.get("MODEL_PATH", REPO_ROOT / "models" / "selected_model.joblib")
 )
 DEFAULT_CORRIDORS_CONFIG = Path(
     os.environ.get("CORRIDORS_CONFIG", REPO_ROOT / "config" / "beirut_corridors.json")
 )
 DEFAULT_SPATIAL_REPORT = Path(
-    os.environ.get("SPATIAL_REPORT_PATH", REPO_ROOT / "outputs" / "spatial_inference" / "report.json")
+    os.environ.get("SPATIAL_REPORT_PATH", REPO_ROOT / "results" / "stage_c" / "report.json")
 )
 DEFAULT_EXTERNAL_VAL = Path(
     os.environ.get("EXTERNAL_VAL_PATH", REPO_ROOT / "outputs" / "external_validation" / "validation_report.json")
 )
 DEFAULT_MAP_DIR = Path(
-    os.environ.get("MAP_DIR", REPO_ROOT / "outputs" / "beirut_corridor_map")
+    os.environ.get("MAP_DIR", REPO_ROOT / "serving" / "beirut_corridor_map")
 )
+
+
+def file_sha256(path: Path) -> str:
+    digest = hashlib.sha256()
+    with Path(path).open("rb") as stream:
+        for chunk in iter(lambda: stream.read(1 << 20), b""):
+            digest.update(chunk)
+    return digest.hexdigest()
+
+
+def model_manifest_check(model_path: Path, sha256: str) -> dict[str, Any]:
+    """Compare the loaded model file with the manifest committed next to it, when there is one."""
+    manifest_path = Path(model_path).with_suffix(".json")
+    if not manifest_path.is_file():
+        return {"status": "no_manifest"}
+    expected = json.loads(manifest_path.read_text(encoding="utf-8")).get("sha256")
+    return {"status": "matches_manifest" if expected == sha256 else "differs_from_manifest",
+            "manifest": manifest_path.name}
 
 
 CALENDAR_FIELDS = ("hour_beirut", "day_of_week", "is_weekend")
@@ -218,8 +239,10 @@ class TrafficInferenceService:
         if not self.model_path.exists():
             raise FileNotFoundError(
                 f"Missing trained model artifact: {self.model_path}. "
-                "Run python -m traffic_sensing.prepare_demo --help and prepare the demo before startup."
+                "The final model ships as models/selected_model.joblib; set MODEL_PATH only to serve another one."
             )
+        self.model_sha256 = file_sha256(self.model_path)
+        self.model_manifest = model_manifest_check(self.model_path, self.model_sha256)
         self.model_bundle: dict[str, Any] = joblib.load(self.model_path)
         self._check_versions(self.model_bundle, self.model_path)
         self.estimator = self.model_bundle["estimator"]
@@ -478,6 +501,8 @@ def health() -> dict[str, Any]:
         "status": "ok",
         "model_loaded": svc.estimator is not None,
         "candidate_id": svc.model_bundle.get("candidate_id"),
+        "model_sha256": svc.model_sha256,
+        "model_manifest": svc.model_manifest["status"],
         "corridor_count": len(svc.corridors),
         "leg_count": len(svc.leg_catalog),
         "snapshots_loaded": len(svc.snapshots),
@@ -500,6 +525,8 @@ def model_info() -> dict[str, Any]:
             "train_before": svc.model_bundle.get("train_before"),
             "test_from": svc.model_bundle.get("test_from"),
             "val_metrics": svc.model_bundle.get("val_metrics"),
+            "sha256": svc.model_sha256,
+            "manifest_check": svc.model_manifest,
         },
         "stage_c_spatial": {
             "deployed_estimator": API_SPATIAL_ESTIMATOR,

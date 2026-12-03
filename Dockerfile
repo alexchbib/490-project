@@ -8,11 +8,11 @@ ENV PYTHONDONTWRITEBYTECODE=1 \
     PYTHONUNBUFFERED=1 \
     OMP_NUM_THREADS=1 \
     OPENBLAS_NUM_THREADS=1 \
-    MODEL_PATH=/app/outputs/corridor_study/selected_model.joblib \
+    MODEL_PATH=/app/models/selected_model.joblib \
     CORRIDORS_CONFIG=/app/config/beirut_corridors.json \
-    SPATIAL_REPORT_PATH=/app/outputs/spatial_inference/report.json \
+    SPATIAL_REPORT_PATH=/app/results/stage_c/report.json \
     EXTERNAL_VAL_PATH=/app/outputs/external_validation/validation_report.json \
-    MAP_DIR=/app/outputs/beirut_corridor_map
+    MAP_DIR=/app/serving/beirut_corridor_map
 
 COPY requirements.txt requirements-demo.txt ./
 RUN pip install --no-cache-dir -r requirements-demo.txt
@@ -24,6 +24,10 @@ COPY output/beirut_graph.graphml ./output/beirut_graph.graphml
 COPY map_viewer/dist/vendor/ ./map_viewer/dist/vendor/
 # Published Stage B aggregates: the reference the archived scheduling decision must reproduce.
 COPY results/stage_b/policy_comparison.csv ./results/stage_b/policy_comparison.csv
+# Shipped serving artifacts: final Stage B model, committed Stage C report, ready-built map.
+COPY models/ ./models/
+COPY results/stage_c/report.json ./results/stage_c/report.json
+COPY serving/ ./serving/
 
 EXPOSE 8000
 

@@ -1,0 +1,661 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0" />
+<title>Greater Beirut Directed Corridors — Archived Traffic Observations</title>
+<link rel="stylesheet" href="vendor/leaflet.css" />
+<style>
+  html, body, #map { margin: 0; padding: 0; width: 100%; height: 100%; background: #0f172a; font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif; color: #f8fafc; }
+  body.dark-basemap .leaflet-tile-pane {
+    filter: invert(100%) hue-rotate(180deg) brightness(92%) contrast(90%) grayscale(25%);
+  }
+  .panel {
+    position: fixed; top: 14px; right: 14px; z-index: 1000; width: 356px; max-width: calc(100vw - 28px);
+    max-height: calc(100vh - 28px); overflow-y: auto;
+    background: rgba(15, 23, 42, 0.95); border: 1px solid rgba(148, 163, 184, 0.28);
+    border-radius: 10px; padding: 14px 16px; box-shadow: 0 10px 25px rgba(0,0,0,0.5);
+  }
+  .ctrl-card {
+    margin-top: 10px; padding: 9px 10px; border-radius: 8px;
+    background: rgba(30, 41, 59, 0.85); border: 1px solid rgba(56, 189, 248, 0.25);
+  }
+  .ctrl-card h3 {
+    margin: 0 0 4px; font-size: 11px; text-transform: uppercase; letter-spacing: 0.05em; color: #38bdf8;
+    display: flex; justify-content: space-between; align-items: center;
+  }
+  .sim-badge {
+    font-size: 9.5px; padding: 2px 6px; border-radius: 999px; font-weight: 600;
+    background: rgba(56, 189, 248, 0.15); color: #7dd3fc; border: 1px solid rgba(56, 189, 248, 0.35);
+  }
+  .sla-pill {
+    margin-top: 6px; padding: 4px 8px; border-radius: 5px; font-size: 10.5px; font-weight: 600; text-align: center;
+  }
+  .sla-pass { background: rgba(34, 197, 94, 0.16); color: #86efac; border: 1px solid rgba(34, 197, 94, 0.35); }
+  .sla-fail { background: rgba(239, 68, 68, 0.16); color: #fca5a5; border: 1px solid rgba(239, 68, 68, 0.35); }
+  .probe-row { display: flex; gap: 6px; margin-top: 6px; align-items: center; }
+  .probe-row select { flex: 1; }
+  .probe-btn {
+    background: #0284c7; color: #ffffff; border: 0; border-radius: 6px; padding: 6px 9px; font-size: 11px;
+    font-weight: 600; cursor: pointer; white-space: nowrap;
+  }
+  .probe-btn.active { background: #16a34a; }
+  .panel h2 { margin: 0 0 6px; font-size: 15px; color: #38bdf8; }
+  .panel label.field { display: block; font-size: 11px; color: #94a3b8; margin-top: 8px; margin-bottom: 3px; text-transform: uppercase; letter-spacing: 0.04em; }
+  .panel select, .panel input[type=range] { width: 100%; box-sizing: border-box; background: #1e293b; color: #f8fafc; border: 1px solid #334155; border-radius: 6px; padding: 6px 8px; font-size: 12px; }
+  .stats-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 6px; margin-top: 10px; font-size: 12px; }
+  .stat-box { background: #1e293b; border-radius: 6px; padding: 7px 9px; }
+  .stat-label { font-size: 10px; color: #94a3b8; }
+  .stat-val { font-size: 14px; font-weight: 700; color: #f1f5f9; }
+  .controls-row { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin-top: 10px; font-size: 12px; }
+  .chk-col { display: flex; flex-direction: column; gap: 4px; }
+  .chk-label { display: flex; align-items: center; gap: 6px; color: #cbd5e1; cursor: pointer; }
+  .theme-btn {
+    background: #1e293b; color: #e2e8f0; border: 1px solid #475569; border-radius: 6px;
+    padding: 4px 9px; font-size: 11px; cursor: pointer; white-space: nowrap;
+  }
+  .theme-btn:hover { background: #334155; }
+  .baseline-note {
+    margin-top: 9px; padding: 7px 9px; border-radius: 6px; font-size: 11px; line-height: 1.4;
+    background: rgba(245, 158, 11, 0.14); border: 1px solid rgba(245, 158, 11, 0.35); color: #fde68a;
+  }
+  .baseline-note.ok {
+    background: rgba(56, 189, 248, 0.12); border-color: rgba(56, 189, 248, 0.3); color: #bae6fd;
+  }
+  .decision-note {
+    margin-top: 8px; padding: 7px 9px; border-radius: 6px; font-size: 11px; line-height: 1.45;
+    background: rgba(148, 163, 184, 0.12); border: 1px solid rgba(148, 163, 184, 0.3); color: #e2e8f0;
+  }
+  .decision-note.ok { background: rgba(34, 197, 94, 0.10); border-color: rgba(34, 197, 94, 0.35); }
+  .decision-note button { margin-top: 6px; }
+  .agg-note { margin-top: 8px; font-size: 10.5px; color: #94a3b8; line-height: 1.35; }
+  .swatch-dotted { display: inline-block; width: 14px; height: 0; border-top: 2.5px dotted #94a3b8; margin-right: 7px; vertical-align: middle; }
+  .legend {
+    position: fixed; bottom: 22px; left: 14px; z-index: 1000;
+    background: rgba(15, 23, 42, 0.94); border: 1px solid rgba(148, 163, 184, 0.28);
+    border-radius: 8px; padding: 10px 14px; font-size: 12px; line-height: 1.6;
+  }
+  .swatch { display: inline-block; width: 14px; height: 4px; margin-right: 7px; vertical-align: middle; border-radius: 2px; }
+  .swatch-dashed { display: inline-block; width: 14px; height: 0; border-top: 2.5px dashed #38bdf8; margin-right: 7px; vertical-align: middle; }
+  .leaflet-popup-content { color: #0f172a; font-size: 12px; line-height: 1.45; }
+</style>
+</head>
+<body class="dark-basemap">
+<div id="map"></div>
+<div class="panel">
+  <h2>Greater Beirut Corridors</h2>
+  <div id="meta-line" style="font-size:11px;color:#cbd5e1;">Loading snapshots...</div>
+  <label class="field" for="snap-select">Snapshot (Beirut Local Time)</label>
+  <select id="snap-select"></select>
+  <input id="snap-slider" type="range" min="0" max="0" value="0" style="margin-top:6px;" />
+  <label class="field" for="corridor-filter">Filter Corridor</label>
+  <select id="corridor-filter"><option value="ALL">All Directed Corridors</option></select>
+  <div class="stats-grid">
+    <div class="stat-box"><div class="stat-label">Mean Speed</div><div class="stat-val" id="st-speed">--</div></div>
+    <div class="stat-box"><div class="stat-label">Known congestion annotations</div><div class="stat-val" id="st-probe">--</div></div>
+    <div class="stat-box"><div class="stat-label">Beirut Weather</div><div class="stat-val" id="st-weather">--</div></div>
+    <div class="stat-box"><div class="stat-label">Detours Flagged</div><div class="stat-val" id="st-detour">--</div></div>
+  </div>
+  <div class="controls-row">
+    <div class="chk-col">
+      <label class="chk-label"><input id="toggle-unmonitored" type="checkbox" checked /> Unmonitored roads</label>
+      <label class="chk-label"><input id="toggle-inferred" type="checkbox" checked /> Inferred arterials (Stage C)</label>
+    </div>
+    <button id="toggle-theme" class="theme-btn" type="button">Basemap: Dark</button>
+  </div>
+  <div id="baseline-note" class="baseline-note" style="display:none;"></div>
+  <div class="ctrl-card" id="monitoring-panel">
+    <h3>Monitoring Control <span class="sim-badge">Archived Replay</span></h3>
+    <div style="font-size:10.5px;color:#94a3b8;line-height:1.35;">Archived replay simulation (zero live Mapbox requests).</div>
+    <label class="field" for="replay-budget">Polling Budget</label>
+    <select id="replay-budget">
+      <option value="1.0" selected>100% — Full Archive (47,580 calls/30d)</option>
+      <option value="0.75">75% Budget (35,685 calls/30d)</option>
+      <option value="0.5">50% Budget (23,790 calls/30d)</option>
+      <option value="0.35">35% Study Target (16,653 calls/30d)</option>
+      <option value="0.2">20% Tight Budget (9,516 calls/30d)</option>
+      <option value="0.1">10% Minimal Budget (4,758 calls/30d)</option>
+    </select>
+    <label class="field" for="replay-policy">Scheduling Policy</label>
+    <select id="replay-policy">
+      <option value="optimized_fixed">Optimized Fixed Rotation</option>
+      <option value="optimized_ml">Optimized ML (HistGBDT + 3h Sentinel)</option>
+      <option value="optimized_oldest_first">Oldest First (Length x Age)</option>
+      <option value="historical_change">Historical Change Weights</option>
+      <option value="peak_hour">Peak-Hour Rule (3x Rush)</option>
+      <option value="random_fixed">Random Fixed Rotation</option>
+    </select>
+    <div id="decision-status" class="decision-note">Loading archived scheduling decision...</div>
+    <div class="agg-note">Stage B replay aggregates for this budget and policy over the whole held-out test period (all decisions), not only the decision shown on the map:</div>
+    <div class="stats-grid" style="margin-top:5px;">
+      <div class="stat-box"><div class="stat-label">Scheduled Requests / 30d</div><div class="stat-val" id="sim-monthly">47,580</div></div>
+      <div class="stat-box"><div class="stat-label">Request Reduction</div><div class="stat-val" id="sim-reduction">0%</div></div>
+      <div class="stat-box"><div class="stat-label">Replay Outdated / Unk</div><div class="stat-val" id="sim-outdated">--</div></div>
+      <div class="stat-box"><div class="stat-label">Conditional ETA MAE</div><div class="stat-val" id="sim-mae">--</div></div>
+    </div>
+    <div id="sim-sla-pill" class="sla-pill sla-pass" style="display:none;"></div>
+  </div>
+  <div class="ctrl-card" id="spatial-inspector">
+    <h3>API Spatial Query <span class="sim-badge">POST /predict/spatial</span></h3>
+    <div style="font-size:10.5px;color:#94a3b8;line-height:1.35;">Select road class, toggle click mode, then click Beirut to test live inference or refusal.</div>
+    <div class="probe-row">
+      <select id="api-highway">
+        <option value="primary">primary (arterial)</option>
+        <option value="trunk">trunk (highway)</option>
+        <option value="secondary">secondary (arterial)</option>
+        <option value="tertiary">tertiary (collector)</option>
+        <option value="residential">residential (abstain test)</option>
+      </select>
+      <button id="toggle-api-probe" class="probe-btn" type="button">Query on Click: OFF</button>
+    </div>
+  </div>
+</div>
+<div class="legend">
+  <div style="font-weight:700;margin-bottom:4px;color:#38bdf8;">Delay Ratio (vs. Baseline)</div>
+  <div><span class="swatch" style="background:#22c55e;"></span>Free Flow (&lt; 1.20x)</div>
+  <div><span class="swatch" style="background:#eab308;"></span>Moderate (1.20x – 1.55x)</div>
+  <div><span class="swatch" style="background:#f97316;"></span>Heavy (1.55x – 2.10x)</div>
+  <div><span class="swatch" style="background:#ef4444;"></span>Severe Jam (&ge; 2.10x)</div>
+  <div><span class="swatch" style="background:#94a3b8;"></span>Missing Corridor Poll</div>
+  <div id="legend-inferred"><span class="swatch-dashed"></span>Inferred Arterial (Stage C)</div>
+  <div><span class="swatch" style="background:#475569;height:2px;"></span>Unmonitored Road (Unknown)</div>
+  <div id="legend-decision" style="display:none;">
+    <div style="font-weight:700;margin:6px 0 4px;color:#38bdf8;">Archived Scheduling Decision</div>
+    <div><span class="swatch" style="background:#e2e8f0;height:5px;"></span>Polled at decision (observed)</div>
+    <div><span class="swatch-dashed" style="border-top-color:#e2e8f0;"></span>Deferred (cached reading)</div>
+    <div><span class="swatch-dotted"></span>Unknown (no usable reading)</div>
+    <div style="font-size:10.5px;color:#94a3b8;">Line color is congestion; line style is the decision.</div>
+  </div>
+</div>
+<script src="vendor/leaflet.js"></script>
+<script id="decision-logic">
+function decisionLegStates(decision, legCorridor, lookupRecord, decisionAtMs) {
+  const selected = new Set(decision.selected_to_poll);
+  const states = {};
+  for (const [lid, cid] of Object.entries(legCorridor)) {
+    const corridorSelected = selected.has(cid);
+    const fresh = corridorSelected ? (decision.returned_readings[lid] || null) : null;
+    const reading = fresh || decision.pre_decision_cache[lid] || null;
+    states[lid] = {
+      state: fresh ? "observed" : reading ? "cached" : "unknown",
+      corridorSelected,
+      pollRejected: corridorSelected && !fresh,
+      reading,
+      rec: reading ? lookupRecord(reading.snapshot_id, lid) : null,
+      ageMin: reading ? Math.max(0, Math.round((decisionAtMs - Date.parse(reading.observed_at)) / 60000)) : null,
+    };
+  }
+  return states;
+}
+
+// The operator's own readings at the archived decision (observed or cached, with exact ages),
+// so /predict/spatial applies its 60-minute freshness rule to what the operator actually had.
+function operatorSpatialInputs(legView, decisionAtMs) {
+  const live_leg_delays = {}, leg_ages_minutes = {};
+  for (const [lid, v] of Object.entries(legView)) {
+    const ratio = v.rec && !v.rec.detour_flag ? v.rec.static_delay_ratio : null;
+    if (!v.reading || !Number.isFinite(ratio) || ratio <= 0) continue;
+    live_leg_delays[lid] = ratio;
+    leg_ages_minutes[lid] = Math.max(0, (decisionAtMs - Date.parse(v.reading.observed_at)) / 60000);
+  }
+  return { live_leg_delays, leg_ages_minutes };
+}
+
+const SPATIAL_REFUSALS = {
+  UNSUPPORTED_LOCAL_STREET: "Local streets are outside the validated scope, so the API declines to estimate them.",
+  OUTSIDE_SEARCH_RADIUS: "No monitored corridor probe lies within the search radius.",
+  NO_USABLE_PROBES: "Nearby probes have no usable reading (missing, failed route checks, or older than 60 min).",
+};
+
+// Separates an API failure (HTTP error, unreadable or unexpected body) from a deliberate refusal.
+function classifySpatialResponse(httpOk, httpStatus, body) {
+  if (!httpOk) {
+    const detail = body && body.detail != null
+      ? (typeof body.detail === "string" ? body.detail : JSON.stringify(body.detail)) : "no error detail";
+    return { kind: "failure", title: `API request failed (HTTP ${httpStatus})`, detail };
+  }
+  if (!body || typeof body.status !== "string") {
+    return { kind: "failure", title: "API returned an unreadable response", detail: "no status field" };
+  }
+  if (body.status === "INFERRED") return { kind: "inferred", title: "API: INFERRED", detail: "" };
+  if (SPATIAL_REFUSALS[body.status]) {
+    return { kind: "refusal", title: `API refused: ${body.status}`, detail: SPATIAL_REFUSALS[body.status] };
+  }
+  return { kind: "failure", title: `API returned an unknown status: ${body.status}`, detail: "" };
+}
+</script>
+<script>
+const TIER_COLORS = { 0: "#22c55e", 1: "#eab308", 2: "#f97316", 3: "#ef4444" };
+const TIER_LABELS = { 0: "Free Flow", 1: "Moderate", 2: "Heavy", 3: "Severe Jam" };
+const map = L.map("map", { center: [33.872, 35.528], zoom: 12, preferCanvas: true });
+L.tileLayer("https://tile.openstreetmap.org/{z}/{x}/{y}.png", {
+  attribution: "&copy; OpenStreetMap contributors", maxZoom: 19
+}).addTo(map);
+
+let geoLayer = null;
+let unmonitoredLayer = null;
+let geoBase = null;
+let snapData = null;
+let unmonData = null;
+let currentSnap = null;
+let currentLegView = null;
+let currentSnapIdx = 0;
+let apiClickActive = false;
+let decisionData = null;
+const sidIndex = {};
+const legCorridor = {};
+
+function lookupRecord(sid, lid) {
+  const i = sidIndex[sid];
+  return i == null ? null : (snapData.snapshots[i].legs[lid] || null);
+}
+
+function fmtBeirut(iso) {
+  return new Date(iso).toLocaleString("en-GB", {
+    timeZone: "Asia/Beirut", day: "numeric", month: "short", hour: "2-digit", minute: "2-digit"
+  });
+}
+
+function decisionContext(snap, bKey, policy) {
+  if (!decisionData) return { status: "none" };
+  if (snap.snapshot_id !== decisionData.decision_snapshot_id) return { status: "other_snapshot" };
+  const dec = (decisionData.decisions[bKey] || {})[policy];
+  if (dec) return { status: "ok", decision: dec };
+  const reason = ((decisionData.unavailable || {})[bKey] || {})[policy]
+    || "No archived decision was exported for this budget and policy.";
+  return { status: "unavailable", reason };
+}
+
+function renderDecisionStatus(ctx) {
+  const el = document.getElementById("decision-status");
+  const pSel = document.getElementById("replay-policy");
+  const policyLabel = pSel.options[pSel.selectedIndex].text;
+  const pct = Math.round(Number(document.getElementById("replay-budget").value) * 100);
+  const sweepNote = "The map shows the archived full sweep (every corridor was collected).";
+  el.className = "decision-note" + (ctx.status === "ok" ? " ok" : "");
+  document.getElementById("legend-decision").style.display = ctx.status === "ok" ? "block" : "none";
+  if (ctx.status === "ok") {
+    const d = ctx.decision;
+    const model = d.policy === "optimized_ml" && decisionData.stage_b_model
+      ? ` Model: ${decisionData.stage_b_model.candidate_id}.` : "";
+    const sentinel = d.sentinel ? ` Sentinel: ${d.sentinel}.` : "";
+    const parityStatus = d.api_parity ? d.api_parity.status : null;
+    const parity = parityStatus === "api_selection_matches_replay"
+      ? " POST /predict/schedule with these inputs selects the same corridors."
+      : parityStatus === "api_selection_differs"
+        ? " <b>Warning:</b> POST /predict/schedule selects different corridors for these inputs." : "";
+    el.innerHTML = `<b>Archived decision</b> · ${decisionData.decision_at_beirut} Beirut · ${policyLabel} @ ${pct}%<br>` +
+      `${d.selected_to_poll.length} corridors polled (slot quota ${d.quota}), ` +
+      `${d.deferred_to_cache.length} deferred to their cached readings.${sentinel}${model}<br>` +
+      `<span style="color:#94a3b8;">${d.score_definition} Replayed aggregate matches the published Stage B result.${parity}</span>`;
+    return;
+  }
+  const jump = decisionData && decisionData.decision_snapshot_id in sidIndex
+    ? `<br><button id="jump-decision" class="theme-btn" type="button">Jump to archived decision (${decisionData.decision_at_beirut})</button>`
+    : "";
+  if (ctx.status === "unavailable") {
+    el.innerHTML = `Per-corridor scheduling decision unavailable for ${policyLabel} @ ${pct}%: ${ctx.reason}<br>${sweepNote}`;
+  } else if (ctx.status === "other_snapshot") {
+    el.innerHTML = `Per-corridor scheduling decision unavailable for this archived snapshot. ${sweepNote}${jump}`;
+  } else {
+    el.innerHTML = `Per-corridor scheduling decisions were not exported for this map. ${sweepNote}`;
+  }
+  const btn = document.getElementById("jump-decision");
+  if (btn) btn.addEventListener("click", () => renderSnapshot(sidIndex[decisionData.decision_snapshot_id]));
+}
+
+function legStyle(rec, view) {
+  const color = rec && !rec.detour_flag ? (TIER_COLORS[rec.tier] || "#94a3b8") : "#94a3b8";
+  if (!view) return { color, weight: 4.4, opacity: 0.92, dashArray: null };
+  if (view.state === "observed") return { color, weight: 5.0, opacity: 0.95, dashArray: null };
+  if (view.state === "cached") return { color, weight: 3.0, opacity: 0.6, dashArray: "6, 4" };
+  return { color: "#94a3b8", weight: 2.4, opacity: 0.55, dashArray: "1, 5" };
+}
+
+function legPopup(p, rec, view, decision, sweepLabel) {
+  let status = "";
+  if (view) {
+    const score = decision.corridor_scores ? decision.corridor_scores[p.corridor_id] : null;
+    const scoreText = score != null ? ` · score ${score}` : "";
+    if (view.corridorSelected) {
+      const rank = decision.selected_to_poll.indexOf(p.corridor_id) + 1;
+      const sentinel = decision.sentinel === p.corridor_id ? ", 3-hour sentinel" : "";
+      status += `Decision: <b>Selected for polling</b> (rank ${rank} of ${decision.selected_to_poll.length}${scoreText}${sentinel})<br>`;
+    } else {
+      status += `Decision: <b>Deferred</b> (kept its cached reading${scoreText})<br>`;
+    }
+    const prob = decision.leg_change_probability ? decision.leg_change_probability[p.leg_id] : null;
+    if (prob != null) status += `Predicted change probability: ${Math.round(prob * 100)}%<br>`;
+    if (view.state === "observed") {
+      status += `State: <b>Observed</b> by this poll (requested ${fmtBeirut(view.reading.observed_at)}, ` +
+        `available ${fmtBeirut(view.reading.available_at)})<br>`;
+    } else if (view.state === "cached") {
+      status += `State: <b>Cached</b> reading observed ${fmtBeirut(view.reading.observed_at)} ` +
+        `(age ${view.ageMin} min at decision)<br>`;
+    } else {
+      status += "State: <b>Unknown</b> (no usable cached reading at decision time)<br>";
+    }
+    if (view.pollRejected) status += "<i>The poll returned no usable reading for this leg (missing or failed route checks).</i><br>";
+  } else if (rec && !rec.detour_flag) {
+    status += `State: <b>Observed</b> in archived full sweep ${sweepLabel}<br>`;
+  } else {
+    status += `State: <b>Unknown</b> (${rec ? "observation failed route checks" : "no reading in this sweep"})<br>`;
+  }
+  const details = rec && !rec.detour_flag
+    ? `Recorded duration: <b>${rec.duration_sec}s</b> (Baseline: ${rec.baseline_ff_sec}s, ${rec.baseline_source})<br>` +
+      `Delay Ratio: <b>${rec.delay_ratio}x</b> | Speed: <b>${rec.live_speed_kph} km/h</b><br>` +
+      `Distance: ${rec.distance_m}m (Exp: ${p.expected_distance_m}m)<br>` +
+      `Known congestion annotations: ${rec.live_probe_pct != null ? Math.round(rec.live_probe_pct * 100) + "%" : "n/a"}`
+    : "";
+  return `<b>${p.corridor_id}</b> (Leg ${p.leg_index})<br>Highway: ${p.dominant_highway}<br>` + status + details;
+}
+
+function updateMonitoringPanel() {
+  const bSel = document.getElementById("replay-budget");
+  const pSel = document.getElementById("replay-policy");
+  if (!bSel || !pSel) return;
+  const bVal = bSel.value;
+  const bNum = Number(bVal);
+  const pVal = pSel.value;
+  const full30d = (snapData && snapData.replay_policy_summary && snapData.replay_policy_summary.full_30d_calls) || 47580;
+  document.getElementById("sim-monthly").textContent = Math.round(full30d * bNum).toLocaleString();
+  document.getElementById("sim-reduction").textContent = `${Math.round((1 - bNum) * 100)}%`;
+  const byBudget = snapData && snapData.replay_policy_summary && snapData.replay_policy_summary.by_budget;
+  const rec = byBudget && byBudget[bVal] ? byBudget[bVal][pVal] : null;
+  const outEl = document.getElementById("sim-outdated");
+  const maeEl = document.getElementById("sim-mae");
+  const pill = document.getElementById("sim-sla-pill");
+  if (rec) {
+    outEl.textContent = `${rec.outdated_pct.toFixed(1)}%`;
+    maeEl.textContent = `${rec.eta_mae_sec.toFixed(1)} s`;
+    const pass = rec.outdated_pct <= 25.0 && rec.eta_mae_sec <= 15.0;
+    pill.style.display = "block";
+    pill.className = "sla-pill " + (pass ? "sla-pass" : "sla-fail");
+    const caught = rec.within_60m_pct != null ? ` · ${rec.within_60m_pct.toFixed(1)}% caught <=60m` : "";
+    pill.textContent = (pass ? "Meets study limits (<=25%, <=15s)" : "Exceeds study limit") + caught;
+  } else {
+    outEl.textContent = "--";
+    maeEl.textContent = "--";
+    pill.style.display = "none";
+  }
+}
+
+function classifyTier(dr) {
+  if (dr < 1.20) return 0;
+  if (dr < 1.55) return 1;
+  if (dr < 2.10) return 2;
+  return 3;
+}
+
+function computeInferredState(f, snap) {
+  if (!snap || !unmonData || !unmonData.infer_leg_ids || !f.properties || !f.properties.infer_refs) return null;
+  const legIds = unmonData.infer_leg_ids;
+  let num = 0.0, den = 0.0;
+  for (const [legIdx, w] of f.properties.infer_refs) {
+    const lid = legIds[legIdx];
+    const rec = lid ? snap.legs[lid] : null;
+    if (rec && !rec.detour_flag && Number.isFinite(rec.static_delay_ratio) && rec.static_delay_ratio > 0) {
+      num += w * rec.static_delay_ratio;
+      den += w;
+    }
+  }
+  if (den <= 0.0) return null;
+  const dr = Math.round((num / den) * 100) / 100;
+  return { delay_ratio: dr, tier: classifyTier(dr) };
+}
+
+function styleUnmonitored(f) {
+  const showInferred = document.getElementById("toggle-inferred").checked;
+  if (showInferred && currentSnap && f.properties && f.properties.infer_refs) {
+    const inf = computeInferredState(f, currentSnap);
+    if (inf) {
+      return {
+        color: TIER_COLORS[inf.tier] || "#94a3b8",
+        weight: 2.6,
+        opacity: 0.72,
+        dashArray: "5, 5",
+      };
+    }
+  }
+  const isDark = document.body.classList.contains("dark-basemap");
+  const isArterial = f.properties && f.properties.road_class === "arterial";
+  return {
+    color: isDark ? (isArterial ? "#475569" : "#334155") : (isArterial ? "#64748b" : "#94a3b8"),
+    weight: isArterial ? 1.8 : 1.0,
+    opacity: isArterial ? 0.52 : 0.30,
+    dashArray: null,
+  };
+}
+
+function buildUnmonitoredPopup(f) {
+  const p = f.properties || {};
+  const hw = p.highway || "road";
+  const showInferred = document.getElementById("toggle-inferred").checked;
+  const inf = showInferred ? computeInferredState(f, currentSnap) : null;
+  if (inf) {
+    return `<b>Inferred ${hw} (graph-neighbor weighted average)</b><br>` +
+      `State: <b>Inferred</b> (estimate from nearby corridor readings, not an observation)<br>` +
+      `Est. Delay Ratio: <b>${inf.delay_ratio}x</b> (${TIER_LABELS[inf.tier]})<br>` +
+      `Nearest configured probe: <b>${p.infer_dist_m} m</b>`;
+  }
+  return `<b>Unmonitored Street (${hw})</b><br>State: <b>Unknown</b> (inference hidden or no usable nearby reading).`;
+}
+
+function renderBaselineNote(summary, si) {
+  const el = document.getElementById("baseline-note");
+  if (!summary) { el.style.display = "none"; return; }
+  el.style.display = "block";
+  let text = "";
+  if (summary.mode === "osm_fallback") {
+    el.className = "baseline-note";
+    text = "Baseline: temporary OSM speed-limit fallback (overnight 03:07 AM Beirut baseline not collected yet; daytime ratios look redder against static speed limits).";
+  } else if (summary.mode === "overnight_03am") {
+    el.className = "baseline-note ok";
+    text = `Baseline: anchored to 03:00 AM overnight median across ${summary.overnight_03am_legs} legs.`;
+  } else {
+    el.className = "baseline-note";
+    text = `Baseline: ${summary.overnight_03am_legs} overnight 03:00 AM legs, ${summary.osm_fallback_legs} OSM speed-limit fallback legs.`;
+  }
+  if (si && si.radius_m > 0 && si.inferred_features > 0) {
+    text += ` Observed colors use retrospective baselines. Dashed estimates use static graph free flow with up to three graph neighbors (${Math.round(si.radius_m)} m search radius).`;
+  }
+  el.innerHTML = text;
+}
+
+function renderSnapshot(idx) {
+  if (!geoBase || !snapData) return;
+  const snap = snapData.snapshots[idx];
+  currentSnapIdx = idx;
+  const filterCid = document.getElementById("corridor-filter").value;
+  const bKey = (document.getElementById("replay-budget") || { value: "1.0" }).value;
+  const policyName = (document.getElementById("replay-policy") || { value: "optimized_fixed" }).value;
+  const ctx = decisionContext(snap, bKey, policyName);
+  const decision = ctx.status === "ok" ? ctx.decision : null;
+  const legView = decision
+    ? decisionLegStates(decision, legCorridor, lookupRecord, Date.parse(decisionData.decision_at))
+    : null;
+  currentLegView = legView;
+  if (legView) {
+    const known = {};
+    for (const [lid, v] of Object.entries(legView)) if (v.rec) known[lid] = v.rec;
+    currentSnap = { ...snap, legs: known };
+  } else {
+    currentSnap = snap;
+  }
+  updateMonitoringPanel();
+  renderDecisionStatus(ctx);
+  document.getElementById("snap-select").value = String(idx);
+  document.getElementById("snap-slider").value = String(idx);
+
+  let speeds = [], probes = [], detours = 0;
+  if (geoLayer) map.removeLayer(geoLayer);
+
+  geoLayer = L.geoJSON(geoBase, {
+    filter: (f) => filterCid === "ALL" || f.properties.corridor_id === filterCid,
+    style: (f) => legStyle(currentSnap.legs[f.properties.leg_id], legView ? legView[f.properties.leg_id] : null),
+    onEachFeature: (f, layer) => {
+      const p = f.properties;
+      const rec = currentSnap.legs[p.leg_id];
+      const view = legView ? legView[p.leg_id] : null;
+      if (rec && rec.detour_flag) detours += 1;
+      if (rec && !rec.detour_flag) {
+        if (rec.live_speed_kph != null) speeds.push(rec.live_speed_kph);
+        if (rec.live_probe_pct != null) probes.push(rec.live_probe_pct);
+      }
+      layer.bindPopup(legPopup(p, rec, view, decision, snap.beirut_label));
+      const stateTag = !view ? "" : view.state === "cached" ? ` [cached ${view.ageMin} min]` : ` [${view.state}]`;
+      layer.bindTooltip(`${p.corridor_id} | ${rec && !rec.detour_flag ? rec.live_speed_kph + " km/h (" + rec.delay_ratio + "x)" : "Unknown"}${stateTag}`);
+    }
+  }).addTo(map);
+  if (unmonitoredLayer && map.hasLayer(unmonitoredLayer)) {
+    unmonitoredLayer.setStyle(styleUnmonitored);
+    unmonitoredLayer.bringToBack();
+  }
+  geoLayer.bringToFront();
+
+  const avg = (arr) => arr.length ? (arr.reduce((a, b) => a + b, 0) / arr.length) : null;
+  const ms = avg(speeds);
+  const mp = avg(probes);
+  document.getElementById("st-speed").textContent = ms != null ? `${ms.toFixed(1)} km/h` : "--";
+  document.getElementById("st-probe").textContent = mp != null ? `${(mp * 100).toFixed(0)}%` : "--";
+  document.getElementById("st-detour").textContent = `${detours}`;
+  const w = snap.weather;
+  document.getElementById("st-weather").textContent = w && w.weather_missing === 0 && w.temperature_c != null
+    ? `${w.temperature_c}°C · ${w.rain_condition ? "Rain" : "Dry"}`
+    : "Missing";
+  const viewNote = legView ? " · operator view at archived decision" : "";
+  document.getElementById("meta-line").textContent =
+    `${snap.beirut_label} (${snap.provider}) · ${Object.keys(currentSnap.legs).length} legs${viewNote}`;
+}
+
+Promise.all([
+  fetch("latest_corridors.geojson").then(r => r.json()),
+  fetch("snapshots.json").then(r => r.json()),
+  fetch("unmonitored_roads.geojson").then(r => r.ok ? r.json() : { features: [] }).catch(() => ({ features: [] })),
+  fetch("scheduling_decision.json").then(r => r.ok ? r.json() : null).catch(() => null)
+])
+  .then(([geo, snaps, unmon, decision]) => {
+    geoBase = geo;
+    snapData = snaps;
+    unmonData = unmon;
+    decisionData = decision;
+    snaps.snapshots.forEach((s, i) => { sidIndex[s.snapshot_id] = i; });
+    geo.features.forEach(f => { legCorridor[f.properties.leg_id] = f.properties.corridor_id; });
+    const si = snaps.spatial_inference || {};
+    if (si.radius_m > 0) {
+      document.getElementById("legend-inferred").innerHTML =
+        `<span class="swatch-dashed"></span>Inferred Arterial (&le;${Math.round(si.radius_m)}m, Stage C)`;
+    }
+    if (unmon && unmon.features && unmon.features.length) {
+      unmonitoredLayer = L.geoJSON(unmon, {
+        style: styleUnmonitored,
+        onEachFeature: (f, layer) => {
+          layer.bindPopup(() => buildUnmonitoredPopup(f));
+        }
+      }).addTo(map);
+    }
+    const sel = document.getElementById("snap-select");
+    const slider = document.getElementById("snap-slider");
+    slider.max = Math.max(0, snaps.snapshots.length - 1);
+    snaps.snapshots.forEach((s, i) => {
+      const opt = document.createElement("option");
+      opt.value = String(i);
+      opt.textContent = `${s.beirut_label} (${s.provider})`;
+      sel.appendChild(opt);
+    });
+    const cFilter = document.getElementById("corridor-filter");
+    const corridorIds = [...new Set(geo.features.map(f => f.properties.corridor_id))].sort();
+    cFilter.options[0].textContent = `All ${corridorIds.length} Directed Corridors`;
+    corridorIds.forEach(cid => {
+      const opt = document.createElement("option");
+      opt.value = cid;
+      opt.textContent = cid;
+      cFilter.appendChild(opt);
+    });
+    document.getElementById("toggle-unmonitored").addEventListener("change", (e) => {
+      if (!unmonitoredLayer) return;
+      if (e.target.checked) { unmonitoredLayer.addTo(map); unmonitoredLayer.bringToBack(); if (geoLayer) geoLayer.bringToFront(); }
+      else { map.removeLayer(unmonitoredLayer); }
+    });
+    document.getElementById("toggle-inferred").addEventListener("change", () => {
+      if (unmonitoredLayer) unmonitoredLayer.setStyle(styleUnmonitored);
+    });
+    document.getElementById("toggle-theme").addEventListener("click", (e) => {
+      const isDark = document.body.classList.toggle("dark-basemap");
+      e.target.textContent = isDark ? "Basemap: Dark" : "Basemap: Light";
+      if (unmonitoredLayer) unmonitoredLayer.setStyle(styleUnmonitored);
+    });
+    sel.addEventListener("change", () => renderSnapshot(Number(sel.value)));
+    slider.addEventListener("input", () => renderSnapshot(Number(slider.value)));
+    cFilter.addEventListener("change", () => renderSnapshot(Number(sel.value)));
+    document.getElementById("replay-budget").addEventListener("change", () => renderSnapshot(currentSnapIdx));
+    document.getElementById("replay-policy").addEventListener("change", () => renderSnapshot(currentSnapIdx));
+    const probeBtn = document.getElementById("toggle-api-probe");
+    probeBtn.addEventListener("click", () => {
+      apiClickActive = !apiClickActive;
+      probeBtn.classList.toggle("active", apiClickActive);
+      probeBtn.textContent = apiClickActive ? "Query on Click: ON" : "Query on Click: OFF";
+    });
+    map.on("click", (ev) => {
+      if (!apiClickActive) return;
+      const hw = document.getElementById("api-highway").value;
+      const query = {
+        lat: Number(ev.latlng.lat.toFixed(6)),
+        lon: Number(ev.latlng.lng.toFixed(6)),
+        highway: hw,
+      };
+      const operatorView = currentLegView !== null;
+      const body = operatorView
+        ? { ...query, ...operatorSpatialInputs(currentLegView, Date.parse(decisionData.decision_at)) }
+        : { ...query, snapshot_index: currentSnapIdx };
+      const source = operatorView
+        ? `operator's readings at the archived decision (${decisionData.decision_at_beirut} Beirut)`
+        : `archived full sweep ${snapData.snapshots[currentSnapIdx].beirut_label}`;
+      fetch("/predict/spatial", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(body)
+      })
+        .then(r => r.json().catch(() => null).then(res => ({ r, res })))
+        .then(({ r, res }) => {
+          const verdict = classifySpatialResponse(r.ok, r.status, res);
+          const color = { inferred: "#15803d", refusal: "#b45309", failure: "#b91c1c" }[verdict.kind];
+          let detail;
+          if (verdict.kind === "inferred") {
+            const legsHtml = (res.contributing_legs || []).map(l =>
+              `&bull; ${l.corridor_id} (${l.distance_m}m, w=${l.weight}, ${l.observed_delay_ratio}x)`
+            ).join("<br>");
+            detail = `State: <b>Inferred</b> (estimate from nearby corridor readings, not an observation)<br>` +
+              `Delay Ratio: <b>${res.estimated_delay_ratio}x</b> (${res.congestion_label})<br>` +
+              `Nearest Probe: ${res.nearest_probe_m} m · from ${source}<br>${legsHtml}`;
+          } else if (verdict.kind === "refusal") {
+            detail = `State: <b>Unknown</b> — the API declined to estimate (${res.highway}, r=${res.search_radius_m}m).<br>` +
+              `${verdict.detail}<br><span style="color:#64748b;">Inputs: ${source}.</span>`;
+          } else {
+            const safe = String(verdict.detail).replace(/[&<>]/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;" }[c]));
+            detail = `This is an error, not a refusal: no estimate was produced.<br>` +
+              `<span style="color:#64748b;">${safe.slice(0, 300)}</span>`;
+          }
+          L.popup().setLatLng(ev.latlng).setContent(
+            `<b style="color:${color};">${verdict.title}</b><br>${detail}`
+          ).openOn(map);
+        })
+        .catch(() => {
+          L.popup().setLatLng(ev.latlng).setContent(
+            "<b style=\"color:#b91c1c;\">API endpoint unreachable</b> (an error, not a refusal)<br>Serve via <code>uvicorn traffic_sensing.api:app</code> or <code>docker compose up</code> to enable live /predict/spatial queries."
+          ).openOn(map);
+        });
+    });
+    renderBaselineNote(snaps.baseline_summary, si);
+    let startIdx = Math.max(0, snaps.snapshots.length - 1);
+    if (decisionData && decisionData.decision_snapshot_id in sidIndex) {
+      startIdx = sidIndex[decisionData.decision_snapshot_id];
+      if (decisionData.default_budget) document.getElementById("replay-budget").value = decisionData.default_budget;
+      if (decisionData.default_policy) document.getElementById("replay-policy").value = decisionData.default_policy;
+    }
+    renderSnapshot(startIdx);
+  })
+  .catch(err => { document.getElementById("meta-line").textContent = "Serve over HTTP (`python -m http.server`) to load JSON: " + err; });
+</script>
+</body>
+</html>

@@ -1,2 +1,5 @@
 output/beirut_graph.graphml text eol=lf
 scripts/run_demo.sh text eol=lf
+scripts/reproduce.sh text eol=lf
+models/*.joblib binary
+serving/** text eol=lf

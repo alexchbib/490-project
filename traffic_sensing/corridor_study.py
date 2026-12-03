@@ -907,8 +907,15 @@ def replay_corridor_policies(
                                 "historical_change", "optimized_ml", "hindsight_oracle"),
     cache_observer=None,
     decision_observer=None,
+    sweep_observer=None,
 ) -> tuple[list[dict[str, Any]], dict[str, Any]]:
-    """Replay fixed, peak-hour, oldest-first, historical-change and ML policies."""
+    """Replay fixed, peak-hour, oldest-first, historical-change and ML policies.
+
+    sweep_observer, when given, is called once per policy run and sweep with that sweep's
+    selection, the cache before the decision and each supported leg's scoring terms
+    (supported, outdated, unknown, fresh60, eta_err, eta_pct_err, known length-minutes).
+    It only reads the replay state; the returned rows are the same with or without it.
+    """
     history_weights = historical_change_weights or {}
     corridors = config["corridors"]
     corridor_ids = [c["corridor_id"] for c in corridors]
@@ -1076,6 +1083,7 @@ def replay_corridor_policies(
             dt_k = dt_minutes[k]
             deliver_until(t_k)
             quota = quotas[k]
+            latest_cached_before = None if sweep_observer is None else dict(latest_cached)
 
             chosen_cids: list[str] = []
             decision_scores = leg_probabilities = leg_features = sentinel = None
@@ -1180,26 +1188,55 @@ def replay_corridor_policies(
                 cache_observer(policy_name, budget_fraction, ordered_snaps[k], query_at, observed)
             # Hold the sampled reference constant during its scoring interval.
             # Split each leg's score when a selected reading actually arrives.
+            # With a sweep_observer, each term added to the running totals is also recorded per leg;
+            # the totals themselves receive exactly the same terms in the same order.
+            sweep_legs = None if sweep_observer is None else {}
             for lid, ref in snap_ref[k].items():
                 if ref["detour_flag"]:
                     continue
                 length = leg_length_m[lid]
                 supported_ref_min_len += length * dt_k
+                parts = None
+                if sweep_legs is not None:
+                    parts = sweep_legs[lid] = {"supported": length * dt_k, "outdated": 0.0, "unknown": 0.0,
+                                               "fresh60": 0.0, "eta_err": 0.0, "eta_pct_err": 0.0, "known": 0.0}
                 start, cached = t_k, start_cache.get(lid)
                 for end, newer in [*arrivals.get(lid, ()), (interval_end, None)]:
                     w_len = length * (end - start).total_seconds() / 60.0
                     if cached is None:
                         unknown_min_len += w_len
                         outdated_min_len += w_len
+                        if parts is not None:
+                            parts["unknown"] += w_len
+                            parts["outdated"] += w_len
                     else:
                         fresh_until = min(end, cached["req_ts"] + pd.Timedelta(minutes=60))
-                        fresh60_min_len += length * max(0.0, (fresh_until - start).total_seconds()) / 60.0
-                        outdated_min_len += w_len * _difference(cached, ref)
+                        fresh_term = length * max(0.0, (fresh_until - start).total_seconds()) / 60.0
+                        outdated_term = w_len * _difference(cached, ref)
                         abs_err = abs(cached["duration_sec"] - ref["duration_sec"])
-                        eta_err_min_len += abs_err * w_len
-                        eta_pct_err_min_len += abs_err / max(1.0, ref["duration_sec"]) * 100.0 * w_len
+                        eta_term = abs_err * w_len
+                        eta_pct_term = abs_err / max(1.0, ref["duration_sec"]) * 100.0 * w_len
+                        fresh60_min_len += fresh_term
+                        outdated_min_len += outdated_term
+                        eta_err_min_len += eta_term
+                        eta_pct_err_min_len += eta_pct_term
                         known_ref_min_len += w_len
+                        if parts is not None:
+                            parts["fresh60"] += fresh_term
+                            parts["outdated"] += outdated_term
+                            parts["eta_err"] += eta_term
+                            parts["eta_pct_err"] += eta_pct_term
+                            parts["known"] += w_len
                     start, cached = end, newer
+            if sweep_observer is not None:
+                sweep_observer({
+                    "policy": policy_name, "budget_fraction": budget_fraction, "seed": seed,
+                    "sweep_index": k, "snapshot_id": ordered_snaps[k], "decision_at": t_k,
+                    "interval_minutes": dt_k, "calls": len(chosen_cids), "peak_hour": _peak_hour(t_k),
+                    "selected": list(chosen_cids), "sentinel": sentinel,
+                    "pre_decision_cache": dict(latest_cached_before),
+                    "legs": sweep_legs,
+                })
 
         delays = []
         for event in ref_changes:

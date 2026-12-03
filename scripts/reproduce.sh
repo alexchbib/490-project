@@ -1,6 +1,7 @@
 #!/bin/sh
 # Reproduction route (criterion #13): rebuild the serving artifacts from the pinned collection archive
-# with the shipped model, inside the same Docker image, and compare them with serving/. No retraining
+# (map, archived decision, held-out sweep picker) with the shipped model, inside the same Docker image,
+# and compare them with serving/. No retraining
 # and zero provider requests. Needs read access to the repository's data-collection branch.
 # serving/ was built in this Docker image (the reference platform). A native Windows run can differ in
 # unmonitored_roads.geojson only: 2 of 14,504 roads list a different one of two tied reference legs,

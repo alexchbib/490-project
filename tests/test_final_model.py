@@ -120,7 +120,7 @@ class PrepareDemoTest(unittest.TestCase):
     def run_prepare(self, *extra: str) -> dict[str, mock.MagicMock]:
         from traffic_sensing import prepare_demo
         names = ("audit_saved_routes", "run_corridor_study", "run_spatial_inference",
-                 "export_scheduling_decision", "export_corridor_map")
+                 "export_scheduling_decision", "export_corridor_map", "export_sweep_picker")
         with tempfile.TemporaryDirectory() as tmp, mock.patch.multiple(
                 prepare_demo, **{name: mock.DEFAULT for name in names}) as mocks:
             self.output = Path(tmp)
@@ -134,6 +134,7 @@ class PrepareDemoTest(unittest.TestCase):
         self.assertEqual(mocks["export_scheduling_decision"].call_args.kwargs["model_path"], MODEL)
         self.assertEqual(mocks["export_corridor_map"].call_args.kwargs["spatial_report"],
                          ROOT / "results" / "stage_c" / "report.json")
+        self.assertEqual(mocks["export_sweep_picker"].call_args.kwargs["model_path"], MODEL)
 
     def test_retrain_writes_elsewhere_and_serving_keeps_the_shipped_model(self) -> None:
         mocks = self.run_prepare("--retrain")

@@ -477,6 +477,7 @@ async def lifespan(_app: FastAPI):
     get_service()
     yield
     _service_holder["instance"] = None
+    _picker_holder["instance"] = None
 
 
 app = FastAPI(
@@ -573,6 +574,170 @@ def predict_schedule(req: SchedulePredictionRequest) -> dict[str, Any]:
 @app.post("/predict/spatial")
 def predict_spatial(req: SpatialInferenceRequest) -> dict[str, Any]:
     return get_service().predict_spatial(req)
+
+
+class SweepPicker:
+    """Precomputed held-out sweep decisions (serving/sweep_picker.json), checked against the served model."""
+
+    def __init__(self, path: Path, service: TrafficInferenceService) -> None:
+        self.path = Path(path)
+        self.problem: str | None = None
+        self.data: dict[str, Any] | None = None
+        if not self.path.is_file():
+            self.problem = f"No precomputed sweep file at {self.path.name}."
+            return
+        data = json.loads(self.path.read_text(encoding="utf-8"))
+        mismatched = [key for key in ("corridors_version", "graph_version") if data.get(key) != service.config.get(key)]
+        if data.get("stage_b_model", {}).get("sha256") != service.model_sha256:
+            mismatched.append("stage_b_model.sha256")
+        if mismatched:
+            self.problem = (f"The sweep file was built for a different {', '.join(mismatched)} than the one being "
+                            "served, so its decisions are refused. Regenerate it with traffic_sensing.sweep_picker.")
+            return
+        self.data = data
+        self.test_from = pd.Timestamp(data["split"]["test_from"])
+        self.times = [pd.Timestamp(s["decision_at"]) for s in data["sweeps"]]
+        self.max_snap = pd.Timedelta(minutes=float(data["max_snap_minutes"]))
+        self.leg_corridor = {}
+        for cid, indices in data["corridors"].items():
+            for i in indices:
+                self.leg_corridor[data["legs"][i]] = cid
+
+    def require(self) -> dict[str, Any]:
+        if self.data is None:
+            raise HTTPException(503, {"status": "SWEEP_PICKER_UNAVAILABLE", "message": self.problem})
+        return self.data
+
+    def summary(self) -> dict[str, Any]:
+        if self.data is None:
+            return {"available": False, "message": self.problem}
+        data = self.data
+        return {
+            "available": True,
+            "note": data["note"],
+            "held_out_period": {"test_from": data["split"]["test_from"], "first_sweep": data["sweeps"][0]["decision_at"],
+                                "last_sweep": data["sweeps"][-1]["decision_at"], "sweep_count": len(data["sweeps"])},
+            "max_snap_minutes": data["max_snap_minutes"],
+            "budgets": data["budgets"],
+            "policies": data["policies"],
+            "stage_b_model": data["stage_b_model"],
+            "aggregate_check": data["aggregate_check"],
+            "api_parity": data["api_parity"],
+            "bootstrap": data["bootstrap"],
+            "sweeps": [{key: s[key] for key in ("snapshot_id", "decision_at", "decision_at_beirut")}
+                       for s in data["sweeps"]],
+        }
+
+    @staticmethod
+    def _beirut(at: pd.Timestamp) -> str:
+        return pd.Timestamp(at).tz_convert(LOCAL_TZ).isoformat(timespec="minutes")
+
+    def snap(self, at: pd.Timestamp) -> int:
+        self.require()
+        held_out = [self._beirut(self.times[0]), self._beirut(self.times[-1])]
+        if at < self.test_from:
+            raise HTTPException(422, {
+                "status": "TRAINING_PERIOD",
+                "message": f"{self._beirut(at)} is before the held-out test period (from "
+                           f"{self._beirut(self.test_from)}). Sweeps before it were used to train or select the "
+                           "model, so they cannot show an honest decision.",
+                "held_out": held_out,
+            })
+        offsets = [abs(t - at) for t in self.times]
+        index = min(range(len(offsets)), key=lambda i: (offsets[i], i))
+        if offsets[index] > self.max_snap:
+            outside = at > self.times[-1] + self.max_snap
+            raise HTTPException(422, {
+                "status": "OUTSIDE_HELD_OUT_PERIOD" if outside else "NO_SWEEP_NEARBY",
+                "message": (f"No held-out sweep within {self.max_snap.total_seconds() / 60:g} min of "
+                            f"{self._beirut(at)}."),
+                "nearest_sweep": self._beirut(self.times[index]),
+                "held_out": held_out,
+            })
+        return index
+
+    def _policy_view(self, entry: dict[str, Any]) -> dict[str, Any]:
+        data = self.data
+        legs = data["legs"]
+        selected = set(entry["selected"])
+
+        def corridor(cid: str) -> dict[str, Any]:
+            ages = [entry["cache_age_min"][i] for i in data["corridors"][cid]]
+            cached = [a for a in ages if a is not None]
+            item = {"corridor_id": cid, "oldest_cached_age_min": max(cached) if cached else None,
+                    "uncached_legs": len(ages) - len(cached)}
+            if "scores" in entry:
+                item["score"] = entry["scores"].get(cid)
+            return item
+
+        terms = entry["terms"]
+        supported, known = terms["supported"], terms["known"]
+        return {
+            "calls": entry["calls"],
+            "sentinel": entry["sentinel"],
+            "selected_to_poll": [corridor(cid) for cid in entry["selected"]],
+            "deferred_to_cache": [corridor(cid) for cid in data["corridors"] if cid not in selected],
+            "ground_truth": {
+                "outdated_rate_pct": round(100.0 * terms["outdated"] / supported, 2) if supported > 0 else None,
+                "unknown_rate_pct": round(100.0 * terms["unknown"] / supported, 2) if supported > 0 else None,
+                "eta_mae_sec": round(terms["eta_err"] / known, 2) if known > 0 else None,
+                "wrong_legs": [{"leg_id": legs[i], "corridor_id": self.leg_corridor[legs[i]],
+                                "outdated_fraction_of_interval": fraction}
+                               for i, fraction in entry["wrong_legs"]],
+            },
+            **({"api_parity": entry["api_parity"]} if "api_parity" in entry else {}),
+        }
+
+    def decision(self, at: pd.Timestamp, budget: float) -> dict[str, Any]:
+        data = self.require()
+        key = str(float(budget))
+        if key not in data["budgets"]:
+            raise HTTPException(422, {"status": "UNSUPPORTED_BUDGET",
+                                      "message": f"Budget {budget} was not replayed.", "budgets": data["budgets"]})
+        index = self.snap(at)
+        sweep = data["sweeps"][index]
+        views = {policy: self._policy_view(data["entries"][key][policy][index]) for policy in data["policies"]}
+        ml, fixed = (views[p]["ground_truth"] for p in ("optimized_ml", "optimized_fixed"))
+
+        def minus(field: str) -> float | None:
+            if ml[field] is None or fixed[field] is None:
+                return None
+            return round(ml[field] - fixed[field], 2)
+
+        return {
+            "requested_at": at.isoformat(),
+            "sweep": {**sweep, "index": index, "offset_minutes": round((self.times[index] - at).total_seconds() / 60, 1)},
+            "budget_fraction": key,
+            "scoring": data["note"],
+            "policies": views,
+            "ml_minus_fixed": {"outdated_rate_pct": minus("outdated_rate_pct"), "eta_mae_sec": minus("eta_mae_sec")},
+            "aggregate_check": data["aggregate_check"][key],
+        }
+
+
+DEFAULT_SWEEP_PICKER = Path(os.environ.get("SWEEP_PICKER_PATH", REPO_ROOT / "serving" / "sweep_picker.json"))
+_picker_holder: dict[str, SweepPicker | None] = {"instance": None}
+
+
+def get_sweep_picker() -> SweepPicker:
+    if _picker_holder["instance"] is None:
+        _picker_holder["instance"] = SweepPicker(DEFAULT_SWEEP_PICKER, get_service())
+    return _picker_holder["instance"]
+
+
+@app.get("/sweeps")
+def list_sweeps() -> dict[str, Any]:
+    """Held-out sweeps available to the picker, with the paired bootstrap CI for ML - fixed."""
+    return get_sweep_picker().summary()
+
+
+@app.get("/sweeps/decision")
+def sweep_decision(
+    at: AwareDatetime = Query(description="Time with UTC offset, e.g. 2026-12-01T17:30:00+02:00"),
+    budget: float = Query(default=0.35, description="Budget fraction: 0.1, 0.2, 0.35, 0.5, 0.75 or 1.0"),
+) -> dict[str, Any]:
+    """ML vs fixed-rotation decision at the held-out sweep nearest `at` (within 15 min), with ground truth."""
+    return get_sweep_picker().decision(pd.Timestamp(at), budget)
 
 
 @app.exception_handler(RequestValidationError)

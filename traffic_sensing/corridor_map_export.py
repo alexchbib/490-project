@@ -318,6 +318,20 @@ def _build_html_page(has_local_vendor: bool) -> str:
     </div>
     <div id="sim-sla-pill" class="sla-pill sla-pass" style="display:none;"></div>
   </div>
+  <div class="ctrl-card" id="sweep-picker">
+    <h3>Held-out Sweep Picker <span class="sim-badge">GET /sweeps/decision</span></h3>
+    <div style="font-size:10.5px;color:#94a3b8;line-height:1.35;">Pick any time on 1&ndash;2 Dec (Beirut) and a budget: ML vs fixed rotation at the nearest held-out sweep (&le;15 min), scored against that sweep's full reading.</div>
+    <div class="probe-row">
+      <input id="sweep-at" type="datetime-local" value="2026-12-01T17:30" min="2026-12-01T00:00" max="2026-12-02T23:59" step="60"
+        style="flex:1;background:#1e293b;color:#f8fafc;border:1px solid #334155;border-radius:6px;padding:5px 6px;font-size:12px;" />
+      <select id="sweep-budget" style="width:72px;flex:0 0 auto;">
+        <option value="0.1">10%</option><option value="0.2">20%</option><option value="0.35" selected>35%</option>
+        <option value="0.5">50%</option><option value="0.75">75%</option><option value="1.0">100%</option>
+      </select>
+      <button id="sweep-go" class="probe-btn" type="button">Compare</button>
+    </div>
+    <div id="sweep-result" class="decision-note" style="display:none;"></div>
+  </div>
   <div class="ctrl-card" id="spatial-inspector">
     <h3>API Spatial Query <span class="sim-badge">POST /predict/spatial</span></h3>
     <div style="font-size:10.5px;color:#94a3b8;line-height:1.35;">Select road class, toggle click mode, then click Beirut to test live inference or refusal.</div>
@@ -839,6 +853,71 @@ Promise.all([
     renderSnapshot(startIdx);
   }})
   .catch(err => {{ document.getElementById("meta-line").textContent = "Serve over HTTP (`python -m http.server`) to load JSON: " + err; }});
+</script>
+<script id="sweep-picker-logic">
+function escapeHtml(text) {{
+  return String(text).replace(/[&<>"]/g, c => ({{ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }}[c]));
+}}
+
+// Beirut is UTC+2 throughout December (no daylight saving), so a local picker value maps to +02:00.
+function sweepQueryTime(localValue) {{
+  return /^\\d{{4}}-\\d{{2}}-\\d{{2}}T\\d{{2}}:\\d{{2}}$/.test(localValue) ? `${{localValue}}:00+02:00` : null;
+}}
+
+function sweepResultHtml(ok, status, body) {{
+  if (!ok) {{
+    const detail = body && body.detail;
+    if (detail && detail.status) {{
+      const range = detail.held_out ? `<br>Held-out sweeps: ${{escapeHtml(detail.held_out[0])}} &rarr; ${{escapeHtml(detail.held_out[1])}}` : "";
+      const nearest = detail.nearest_sweep ? `<br>Nearest sweep: ${{escapeHtml(detail.nearest_sweep)}}` : "";
+      return {{ kind: "refusal", html: `<b style="color:#fbbf24;">Refused: ${{escapeHtml(detail.status)}}</b><br>${{escapeHtml(detail.message)}}${{range}}${{nearest}}` }};
+    }}
+    return {{ kind: "failure", html: `<b style="color:#fca5a5;">Request failed (HTTP ${{status}})</b> &mdash; an error, not a refusal.` }};
+  }}
+  const names = {{ optimized_ml: "Optimized ML", optimized_fixed: "Fixed rotation" }};
+  const fmt = (v, digits, unit) => v == null ? "n/a" : `${{Number(v).toFixed(digits)}}${{unit}}`;
+  const rows = Object.entries(body.policies).map(([policy, view]) => {{
+    const g = view.ground_truth;
+    return `<tr><td>${{names[policy] || escapeHtml(policy)}}</td><td>${{view.calls}}</td>` +
+      `<td>${{fmt(g.outdated_rate_pct, 1, "%")}}</td><td>${{fmt(g.eta_mae_sec, 1, " s")}}</td><td>${{g.wrong_legs.length}}</td></tr>`;
+  }}).join("");
+  const diff = body.ml_minus_fixed;
+  const sign = (v, unit) => v == null ? "n/a" : `${{v > 0 ? "+" : ""}}${{v.toFixed(2)}}${{unit}}`;
+  const ml = body.policies.optimized_ml;
+  const polled = ml.selected_to_poll.map(c =>
+    `${{escapeHtml(c.corridor_id)}} (${{c.oldest_cached_age_min == null ? "uncached" : Math.round(c.oldest_cached_age_min) + " min old"}})`);
+  const shown = polled.slice(0, 6).join(", ") + (polled.length > 6 ? `, +${{polled.length - 6}} more` : "");
+  return {{ kind: "ok", html:
+    `<b>Sweep ${{escapeHtml(body.sweep.decision_at_beirut)}} Beirut</b> (${{body.sweep.offset_minutes >= 0 ? "+" : ""}}${{body.sweep.offset_minutes}} min from request) &middot; budget ${{Math.round(Number(body.budget_fraction) * 100)}}%` +
+    `<table style="width:100%;margin-top:5px;font-size:10.5px;border-collapse:collapse;">` +
+    `<tr style="color:#94a3b8;text-align:left;"><th>Policy</th><th>Calls</th><th>Outdated</th><th>ETA MAE</th><th>Wrong legs</th></tr>${{rows}}</table>` +
+    `<div style="margin-top:4px;">ML &minus; fixed at this sweep: outdated <b>${{sign(diff.outdated_rate_pct, " pp")}}</b>, ETA MAE <b>${{sign(diff.eta_mae_sec, " s")}}</b></div>` +
+    `<div style="margin-top:4px;color:#cbd5e1;">ML polled${{ml.sentinel ? " (sentinel " + escapeHtml(ml.sentinel) + ")" : ""}}: ${{shown || "none"}}</div>` +
+    `<div style="margin-top:4px;color:#94a3b8;">Ground truth = each policy's cache vs this sweep's full reading of all supported legs, until the next sweep. Map now shows this sweep's archived traffic.</div>`,
+    snapshotId: body.sweep.snapshot_id }};
+}}
+</script>
+<script>
+document.getElementById("sweep-go").addEventListener("click", () => {{
+  const out = document.getElementById("sweep-result");
+  const at = sweepQueryTime(document.getElementById("sweep-at").value);
+  const budget = document.getElementById("sweep-budget").value;
+  out.style.display = "block";
+  if (!at) {{ out.innerHTML = "<b>Pick a date and time first.</b>"; return; }}
+  out.textContent = "Loading...";
+  fetch(`/sweeps/decision?at=${{encodeURIComponent(at)}}&budget=${{budget}}`)
+    .then(r => r.json().catch(() => null).then(body => ({{ r, body }})))
+    .then(({{ r, body }}) => {{
+      const view = sweepResultHtml(r.ok, r.status, body);
+      out.className = view.kind === "ok" ? "decision-note ok" : "decision-note";
+      out.innerHTML = view.html;
+      if (view.snapshotId && typeof sidIndex !== "undefined" && view.snapshotId in sidIndex) renderSnapshot(sidIndex[view.snapshotId]);
+    }})
+    .catch(() => {{
+      out.className = "decision-note";
+      out.innerHTML = "<b style=\\"color:#fca5a5;\\">API endpoint unreachable</b> (an error, not a refusal). Serve via <code>docker compose up</code>.";
+    }});
+}});
 </script>
 </body>
 </html>

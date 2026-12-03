@@ -33,6 +33,10 @@ from .network import verified_context
 DEFAULT_CORRIDORS_CONFIG = Path(__file__).resolve().parent.parent / "config" / "beirut_corridors.json"
 DEFAULT_OUTPUT_DIR = Path(__file__).resolve().parent.parent / "outputs" / "beirut_corridors_live"
 DEFAULT_APIFY_ACTOR = "boncross~google-maps-directions"
+# Monthly Mapbox safety guard (internal runs.jsonl count, UTC month). Mapbox Directions is free up to
+# 100,000 requests/month; the guard stays below that to leave headroom for requests runs.jsonl cannot
+# see. The collection workflow passes this same value; tests/test_collection_cap.py keeps them equal.
+MAPBOX_MONTHLY_REQUEST_CAP = 90_000
 OPEN_METEO_URL = (
     "https://api.open-meteo.com/v1/forecast"
     "?latitude=33.8938&longitude=35.5018"
@@ -534,7 +538,7 @@ def collect_snapshot(
     corridor_ids: list[str] | None = None,
     execute: bool = False,
     max_requests_per_run: int = 80,
-    max_monthly_requests: int = 30000,
+    max_monthly_requests: int = MAPBOX_MONTHLY_REQUEST_CAP,
     max_charge_usd: float = 0.05,
     apify_actor: str = DEFAULT_APIFY_ACTOR,
     max_workers: int = 5,
@@ -691,7 +695,7 @@ def main() -> None:
     parser.add_argument("--output", type=Path, default=DEFAULT_OUTPUT_DIR)
     parser.add_argument("--corridors", help="Comma-separated corridor IDs (defaults to all configured corridors)")
     parser.add_argument("--max-requests-per-run", type=int, default=80)
-    parser.add_argument("--max-monthly-requests", type=int, default=30000)
+    parser.add_argument("--max-monthly-requests", type=int, default=MAPBOX_MONTHLY_REQUEST_CAP)
     parser.add_argument("--max-workers", type=int, default=5)
     parser.add_argument("--max-charge-usd", type=float, default=0.05)
     parser.add_argument("--apify-actor", default=DEFAULT_APIFY_ACTOR)

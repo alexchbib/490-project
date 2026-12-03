@@ -1,4 +1,6 @@
-FROM python:3.11-slim
+# Python 3.13 and requirements-demo.txt match the environment that trained the Dec 2 Stage B model
+# (numpy 2.5.4 has no Python 3.11 build).
+FROM python:3.13.7-slim
 
 WORKDIR /app
 

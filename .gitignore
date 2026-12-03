@@ -9,3 +9,6 @@ output/
 .DS_Store
 .env.*
 !.env.example
+# Local-only notes and drafts (not part of the submission)
+CLAUDE.md
+docs/_drafts_for_friend.md

@@ -73,7 +73,7 @@ jobs:
           PROVIDER="${{ github.event.inputs.provider || 'mapbox' }}"
           CORRIDORS="${{ github.event.inputs.corridors || '' }}"
           MAX_USD="${{ github.event.inputs.max_charge_usd || '0.05' }}"
-          ARGS="--provider ${PROVIDER} --config /tmp/beirut_code/config/beirut_corridors.json --output data/beirut_corridors_live --max-requests-per-run 80 --max-monthly-requests 30000 --max-charge-usd ${MAX_USD} --execute"
+          ARGS="--provider ${PROVIDER} --config /tmp/beirut_code/config/beirut_corridors.json --output data/beirut_corridors_live --max-requests-per-run 80 --max-monthly-requests 90000 --max-charge-usd ${MAX_USD} --execute"
           if [ -n "${CORRIDORS}" ]; then
             ARGS="${ARGS} --corridors ${CORRIDORS}"
           fi

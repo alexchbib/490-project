@@ -169,7 +169,7 @@
 
     figure img {
       max-width: 100%;
-      max-height: 88mm;
+      max-height: 72mm;
       border: 1px solid #e2e8f0;
       border-radius: 3px;
     }
@@ -200,18 +200,19 @@
   </header>
 
   <div class="abstract">
-    <strong>Abstract.</strong> Fleet and logistics operators in Greater Beirut lack public road sensors, while polling
-    individual road blocks drains free API quotas within hours. This project delivers an end-to-end Path A
-    Application-Oriented ML System that collects live corridor telemetry automatically at $0 server cost, selects
+    <strong>Abstract.</strong> Fleet and logistics operators in Greater Beirut have no public road sensors, and watching
+    the main roads through a routing API costs one request per corridor per check. This project delivers an end-to-end
+    Path A Application-Oriented ML System that collects corridor travel times automatically at $0 server cost, selects
     <em>where</em> to place multi-waypoint probes (Stage A), predicts <em>when</em> to refresh cached observations
-    (Stage B), and estimates conditions safely on supported unmonitored arteries (Stage C), exposed via FastAPI and an
-    interactive map dashboard. Across the December 2, 2026 freeze (<code>215</code> sweeps, <code>93,095</code> leg
-    readings, <code>12</code> rainy sweeps), Stage A covers <code>264.47 km</code> curated at 30 hypothetical calls vs.
-    <code>3.57 km</code> single-edge; Stage B <code>hist_gbdt__history</code> (Test Brier <code>0.13918</code>, PR-AUC
-    <code>0.8468</code>) meets the &le;25% outdated and &le;15 s ETA SLA at <code>35%</code> budget (<code>16.7%</code>
-    of Mapbox's 100k monthly free tier); and Stage C lowers zero-shot speed MAE to <code>5.27 km/h</code> (R&sup2; =
-    <code>0.4679</code>) while reaching R&sup2; = <code>0.8584</code> (<code>2.60 km/h</code> MAE) for 7-day retired
-    virtual sensors.
+    (Stage B), and estimates conditions on supported unmonitored arteries or abstains (Stage C), served through FastAPI
+    and an interactive map. On the December 2, 2026 freeze (<code>215</code> sweeps, <code>93,095</code> leg readings,
+    <code>12</code> rainy sweeps, none in training), Stage A covers <code>264.47 km</code> with 30 hypothetical calls vs.
+    <code>3.57 km</code> single-edge; at a <code>35%</code> budget (<code>16.7%</code> of Mapbox's 100k monthly free
+    tier) the Stage B scheduler <code>hist_gbdt__history</code> (Test Brier <code>0.13918</code>) and fixed rotation both
+    meet the &le;25% outdated and &le;15 s ETA target and are statistically tied on outdated rate, while ML has lower ETA
+    error and clearly wins at 10%, 20% and 75%; Stage C lowers zero-shot speed MAE to <code>5.27 km/h</code> and reaches
+    R&sup2; = <code>0.8584</code> (<code>2.60 km/h</code>) for 7-day retired virtual sensors. The served model, map and
+    held-out sweep picker are regenerated bit-for-bit by one reproduction script.
   </div>
 
   <div class="kpi-row">
@@ -220,16 +221,16 @@
       <div class="lbl">Sweeps &amp; Leg Rows (91.08% Usable)</div>
     </div>
     <div class="kpi">
-      <div class="val">20.98% / 13.09 s</div>
-      <div class="lbl">Outdated &amp; ETA MAE @ 35% (16.7% Quota)</div>
+      <div class="val">20.98% vs 21.45%</div>
+      <div class="lbl">Outdated @ 35%, ML vs Fixed (CI crosses 0)</div>
     </div>
     <div class="kpi">
       <div class="val">5.27 km/h / 2.60 km/h</div>
       <div class="lbl">Zero-Shot LSO vs. 7d Retired Sensor MAE</div>
     </div>
     <div class="kpi">
-      <div class="val">+403.58 km</div>
-      <div class="lbl">Safe 750 m Network Extension ($0 Extra)</div>
+      <div class="val">6 / 6 identical</div>
+      <div class="lbl">Served Files Rebuilt by reproduce.sh</div>
     </div>
   </div>
 
@@ -237,21 +238,24 @@
   <p>Our intended user is a Beirut logistics or fleet-management traffic-monitoring operator who needs reliable arterial
     visibility across an operating area under a fixed monthly API budget rather than consumer turn-by-turn routing. The
     road network spans Khalde to Dbayeh (<code>27,695</code> directed OpenStreetMap edges, <code>3,485.11 km</code>
-    total directed length, <code>511.95 km</code> arterial classes and links). Every sweep queries <code>61</code>
-    configured corridors (<code>433</code> directed legs, <code>508.05</code> planned km) through Mapbox Directions via
-    an external <code>cron-job.org</code> schedule hitting GitHub Actions <code>26</code> times/day
-    (<code>1,586 calls/day</code> unthrottled = <code>47,580/month</code>, <code>47.6%</code> of Mapbox's free tier)
-    alongside Open-Meteo weather records.</p>
+    total directed length, <code>511.95 km</code> of major roads: motorway, trunk, primary, secondary and links). An
+    external <code>cron-job.org</code> schedule triggers GitHub Actions <code>26</code> times a day (Beirut time: every
+    30 min 06:37–10:07 and 15:07–19:37, hourly in between, then 20:37, 22:07, 00:07 and 03:07); each run makes one
+    Mapbox Directions request for each of <code>61</code> configured corridors (<code>433</code> directed legs,
+    <code>508.05</code> planned km) and records Open-Meteo weather. Polling everything costs <code>1,586</code>
+    calls/day (<code>47,580</code> per 30 days, <code>47.6%</code> of Mapbox's free tier).</p>
   <p>Through December 2, 2026 (<code>1003d900a5d03f786a4ff360489bf00a7ea14a2e</code>), the archive stores
-    <code>215</code> compatible sweeps (<code>7</code> on Nov 24 plus eight complete <code>26</code>-sweep days Nov 25 –
-    Dec 2) and <code>93,095</code> leg readings. Automated geometry auditing (<code>corridor_audit.py</code>) verified
-    <code>84,787</code> usable readings (<code>91.08%</code>), quarantining <code>5,970</code> diverted detours
-    (<code>6.41%</code>) and <code>2,338</code> uncertain paths (<code>2.51%</code>; <code>8,308</code> excluded total).
-    Twelve sweeps captured active rain (<code>3</code> on Mon Nov 30 in validation and <code>9</code> on Wed Dec 2 in
-    held-out testing). Simultaneous cross-checks against Google Maps across ten corridors (<code>2.3 s</code> median
-    gap, <code>$0.0020</code> cost) yielded Pearson <code>r = 0.9860</code> on eight distance-matched pairs
-    (<code>r = 0.9764</code> overall), with Mapbox reading <code>6.14 km/h</code> slower on average; normalizing ETAs by
-    03:00 AM free-flow baselines removes steady provider offset.</p>
+    <code>215</code> sweeps (<code>7</code> on the partial day Nov 24 plus eight complete <code>26</code>-sweep days
+    Nov 25 – Dec 2) and <code>93,095</code> leg readings. Automated geometry auditing (<code>corridor_audit.py</code>,
+    checkpoint order, direction, 25 m alignment) kept <code>84,787</code> usable readings (<code>91.08%</code>),
+    quarantining <code>5,970</code> diverted (<code>6.41%</code>) and <code>2,338</code> uncertain
+    (<code>2.51%</code>; <code>8,308</code> excluded in total). <strong>Twelve sweeps recorded rain</strong>
+    (<code>3</code> on Mon Nov 30 in validation, <code>9</code> on Wed Dec 2 in testing); <strong>none fall in the
+    training days</strong>. Simultaneous cross-checks against Google Maps across ten corridors (<code>2.3 s</code>
+    median gap, <code>$0.0020</code> cost) gave Pearson <code>r = 0.9860</code> on eight route-matched pairs
+    (<code>r = 0.9764</code> overall), with Mapbox reading <code>6.14 km/h</code> slower on average, so the models work
+    with a dimensionless delay ratio: Stage B divides travel time by each segment's median overnight reading (before
+    05:00) from the training days; Stage C's zero-shot folds use OpenStreetMap free-flow times.</p>
 
   <figure>
     <img src="../presentation_kit/figures_LOCKED/Slide3_mapbox_vs_google_validation.png"
@@ -261,18 +265,20 @@
   </figure>
 
   <h2>2. Stage A · Where to Query (Submodular Spatial Placement)</h2>
-  <p>Each Mapbox Directions call packs up to <code>25</code> checkpoints (<code>5–7</code> typical, <code>83.3 m</code>
-    median intersection clearance) to traverse class-weighted arterials (<code>4x</code> motorway/trunk, <code>3x</code>
-    primary, <code>2x</code> secondary, <code>1x</code> tertiary/residential) in one request. Across 5 seeds (11–55) at
-    30 hypothetical calls, submodular greedy selection beats uncoordinated baselines on both generated
-    <code>3.5–16 km</code> pools and the curated 61-corridor set.</p>
+  <p>Each Mapbox Directions call follows one corridor through ordered checkpoints (<code>3–7</code> between the
+    endpoints, <code>83.3 m</code> median junction clearance) and returns every leg, so one request covers a whole
+    corridor. Greedy selection maximizes class-weighted uncovered directed length (<code>4x</code> motorway/trunk,
+    <code>3x</code> primary, <code>2x</code> secondary, <code>1x</code> other). Across 5 seeds (11–55) at 30
+    hypothetical calls, greedy beats uncoordinated baselines on generated <code>3.5–16 km</code> pools and on the 61
+    deployed corridors, which together cover <code>407.29</code> unique directed km, including <code>65.6%</code> of
+    the <code>511.95 km</code> of major roads.</p>
 
   <table>
     <thead>
       <tr>
         <th>Strategy at 30 hypothetical calls</th>
         <th class="num">Unique directed km</th>
-        <th class="num">Arterial coverage</th>
+        <th class="num">Major-road coverage</th>
       </tr>
     </thead>
     <tbody>
@@ -282,22 +288,22 @@
         <td class="num">0.10%</td>
       </tr>
       <tr>
-        <td>Random uniform waypoint routes</td>
+        <td>Random generated multi-waypoint routes</td>
         <td class="num">194.63</td>
         <td class="num">28.04%</td>
       </tr>
       <tr>
-        <td>Greedy uniform waypoint routes</td>
+        <td>Greedy generated multi-waypoint routes</td>
         <td class="num">314.29</td>
         <td class="num">50.25%</td>
       </tr>
       <tr>
-        <td>Random subset of curated 61 corridors</td>
+        <td>Random subset of the 61 deployed corridors</td>
         <td class="num">228.56</td>
         <td class="num">36.70%</td>
       </tr>
       <tr class="highlight">
-        <td>Greedy subset of curated 61 corridors</td>
+        <td>Greedy subset of the 61 deployed corridors</td>
         <td class="num">264.47</td>
         <td class="num">48.93%</td>
       </tr>
@@ -306,20 +312,27 @@
 
   <figure>
     <img src="../results/stage_a/coverage_by_budget.png" alt="Stage A spatial coverage curves">
-    <figcaption>Figure 2. Unique directed km and arterial coverage vs. spatial budget (1–80 calls, 5 seeds).
+    <figcaption>Figure 2. Unique directed km and major-road coverage vs. spatial budget (1–80 calls, 5 seeds).
     </figcaption>
   </figure>
 
   <h2>3. Stage B · When to Refresh (Chronological Adaptive Scheduling)</h2>
-  <p>Stage B classifies whether polling a cached leg will reveal a meaningful travel-time change. Using strict
-    local-date splits — Train <code>Nov 24–28</code> (<code>169,065</code> rows, 5 days), Validation
-    <code>Nov 29–30</code> (<code>82,118</code> rows incl. Nov 30 rain), and Held-out Test <code>Dec 1–2</code>
-    (<code>81,891</code> rows across 2 full 26-sweep weekdays: <code>3,172</code> calls, <code>4,201</code> reference
-    changes) — candidate selection applies parsimony tolerance <code>max(0.002, val_daily_se = 0.00573)</code>. Selected
-    <code>hist_gbdt__history</code> (<code>13</code> features) lowers Val Brier from <code>0.22078</code> (prior) to
-    <code>0.13218</code> (PR-AUC <code>0.7942</code>) and Test Brier from <code>0.24136</code> to <code>0.13918</code>
-    (PR-AUC <code>0.8468</code>, log loss <code>0.43497</code>); weather features (<code>0.13217</code>) are dropped as
-    statistically indistinguishable.</p>
+  <p>For every cached road segment the classifier predicts the probability that its traffic has changed materially: a
+    shift of at least 15 s that is also at least 20%, or at least 15 s together with a congestion-tier change and a
+    delay-ratio change of at least 0.18. Each corridor is scored by the sum of segment length &times; probability
+    (uncached segments count as 1.0) and the top corridors are polled; once per 3-hour block a sentinel slot goes to
+    the corridor with the largest length &times; cache age. At 35% the budget is <code>555</code> calls/day, on average
+    21.3 of 61 corridors per sweep. Splits are strictly chronological: Train <code>Nov 24–28</code>
+    (<code>169,065</code> rows), Validation <code>Nov 29–30</code> (<code>82,118</code>), held-out Test
+    <code>Dec 1–2</code> (<code>81,891</code> rows, 52 sweeps, <code>3,172</code> full-polling calls,
+    <code>4,201</code> reference changes). Selection keeps the simplest candidate within
+    <code>max(0.002, 0.00623)</code> of the best validation Brier, where <code>0.00623</code> is the daily standard
+    error of the best candidate (<code>hist_gbdt__weather</code>, <code>0.13217</code>); the selected
+    <code>hist_gbdt__history</code> (<code>13</code> features) has Val Brier <code>0.13218</code> (PR-AUC
+    <code>0.7942</code>) and Test Brier <code>0.13918</code> (PR-AUC <code>0.8468</code>, log loss <code>0.43497</code>)
+    vs. <code>0.24136</code> (PR-AUC <code>0.4010</code>) for a constant prior. On validation, predicted-probability
+    bins track observed change rates (0.109&rarr;0.082, 0.284&rarr;0.280, 0.495&rarr;0.530, 0.691&rarr;0.799,
+    0.887&rarr;0.963).</p>
 
   <table>
     <thead>
@@ -361,7 +374,7 @@
         <td class="num">55.41%</td>
       </tr>
       <tr>
-        <td><code>optimized_fixed</code></td>
+        <td><code>optimized_fixed</code> (fixed rotation)</td>
         <td class="num">21.45%</td>
         <td class="num">13.96 s</td>
         <td class="num">34.0 min</td>
@@ -384,15 +397,71 @@
     </tbody>
   </table>
 
-  <p>At <code>35%</code> budget (<code>555 calls/day</code>, <code>16,650/30d</code> = <code>16.7%</code> of Mapbox free
-    quota, vs. <code>$116.50</code> Google Pro estimate), <code>optimized_ml</code> satisfies both the &le;25% outdated
-    and &le;15 s ETA SLA at $0/month while trimming detection delay by 8.5% over fixed rotation. At <code>50%</code>
-    (<code>1,586</code> calls), <code>optimized_fixed</code> slightly leads outdated rate (<code>12.10%</code> vs.
-    <code>12.57%</code>) with higher ETA error (<code>8.54 s</code> vs. <code>8.29 s</code>); at <code>75%</code>
-    (<code>2,380</code> calls), ML leads cleanly (<code>4.11%</code> vs. <code>5.89%</code> outdated;
-    <code>3.02 s</code> vs. <code>4.19 s</code>). Predicted probability bins align monotonically with empirical change
-    frequencies across all five quintiles (0.109&rarr;0.082, 0.284&rarr;0.280, 0.495&rarr;0.530, 0.691&rarr;0.799,
-    0.887&rarr;0.963).</p>
+  <p>Is ML better than fixed rotation? A paired bootstrap over the 52 held-out sweeps (10,000 resamples, seed 490;
+    <code>docs/SWEEP_PICKER.md</code>) gives ML &minus; fixed:</p>
+
+  <table>
+    <thead>
+      <tr>
+        <th>Budget</th>
+        <th class="num">Outdated ML / fixed</th>
+        <th class="num">Diff (pp) [95% CI]</th>
+        <th class="num">Sweeps ML / fixed better</th>
+        <th class="num">ETA MAE ML / fixed (s)</th>
+        <th class="num">Diff (s) [95% CI]</th>
+      </tr>
+    </thead>
+    <tbody>
+      <tr>
+        <td>10%</td>
+        <td class="num">48.12% / 51.29%</td>
+        <td class="num">&minus;3.17 [&minus;4.50, &minus;1.86]</td>
+        <td class="num">38 / 14</td>
+        <td class="num">30.98 / 39.40</td>
+        <td class="num">&minus;8.41 [&minus;10.10, &minus;6.40]</td>
+      </tr>
+      <tr>
+        <td>20%</td>
+        <td class="num">34.06% / 35.55%</td>
+        <td class="num">&minus;1.49 [&minus;2.66, &minus;0.29]</td>
+        <td class="num">27 / 25</td>
+        <td class="num">21.56 / 23.28</td>
+        <td class="num">&minus;1.72 [&minus;3.39, &minus;0.28]</td>
+      </tr>
+      <tr class="highlight">
+        <td>35%</td>
+        <td class="num">20.98% / 21.45%</td>
+        <td class="num">&minus;0.46 [&minus;1.37, +0.52]</td>
+        <td class="num">26 / 26</td>
+        <td class="num">13.09 / 13.96</td>
+        <td class="num">&minus;0.86 [&minus;1.73, &minus;0.13]</td>
+      </tr>
+      <tr>
+        <td>50%</td>
+        <td class="num">12.57% / 12.10%</td>
+        <td class="num">+0.47 [&minus;0.63, +1.41]</td>
+        <td class="num">22 / 30</td>
+        <td class="num">8.29 / 8.54</td>
+        <td class="num">&minus;0.25 [&minus;1.03, +0.55]</td>
+      </tr>
+      <tr>
+        <td>75%</td>
+        <td class="num">4.11% / 5.89%</td>
+        <td class="num">&minus;1.78 [&minus;2.55, &minus;1.11]</td>
+        <td class="num">40 / 12</td>
+        <td class="num">3.02 / 4.19</td>
+        <td class="num">&minus;1.17 [&minus;1.67, &minus;0.71]</td>
+      </tr>
+    </tbody>
+  </table>
+
+  <p>At <code>35%</code> both ML and fixed rotation meet the target, and they are <strong>statistically tied on
+    outdated rate</strong> (the interval crosses zero; ML is better on 26 of 52 sweeps and worse on the other 26). ML
+    has significantly lower ETA error (13.09 vs 13.96 s); its shorter mean detection delay (31.1 vs 34.0 min) averages
+    only changes that were caught, and the share caught within 60 min is nearly identical (55.03% vs 54.94%). ML is
+    clearly better on outdated rate at 10%, 20% and 75%; at 50% fixed rotation is slightly ahead (not significant).
+    Consecutive sweeps share cache state, so these intervals probably understate the uncertainty, and they cover two
+    held-out days.</p>
 
   <figure>
     <img src="../results/stage_b/budget_tradeoff.png" alt="Stage B budget tradeoff">
@@ -401,26 +470,30 @@
 
   <h2>4. Stage C · Safe Spatial Inference, Virtual Sensors, and Coupled Cache</h2>
   <p>Across <code>84,787</code> usable readings (<code>46</code> spines, <code>408</code> active legs, 5-fold
-    Leave-Spines-Out CV removing shared-edge sources), zero-shot residual <code>spatial_gbdt</code> cuts delay-ratio MAE
-    from <code>0.6089</code> (<code>citywide_mean</code>, R&sup2; = <code>0.1852</code>, <code>6.95 km/h</code>) and
-    <code>0.5406</code> (<code>graph_idw</code>, <code>6.22 km/h</code>) to <code>0.4533</code> (R&sup2; =
-    <code>0.4679</code>, <code>5.27 km/h</code> MAE, <code>96.6%</code> &plusmn;1-tier accuracy, <code>0.922</code> F1).
-    Distance decay stays low through <code>750 m</code> (0–250 m: <code>5.11 km/h</code>; 250–750 m:
-    <code>5.50 km/h</code>), extending coverage across <code>3,249</code> unmonitored arterial/tertiary pairs
-    (<code>403.58 km</code>) for $0 ongoing calls. Over a 7-day spine retirement test (calibrated Nov 24–25 across
-    <code>33</code> sweeps, OFF Nov 26–Dec 2 across <code>182</code> sweeps, <code>71,771</code> obs),
-    <code>calibrated_virtual_sensor_ridge</code> reaches R&sup2; = <code>0.8584</code> (<code>2.60 km/h</code> MAE,
-    <code>99.65%</code> &plusmn;1-tier) vs. <code>calibrated_time_only</code> (R&sup2; = <code>0.6903</code>,
-    <code>3.72 km/h</code>).</p>
-  <p>Two honest deployment tradeoffs stand out. First, the lightweight live API <code>midpoint_top3</code> (750 m)
-    answers <code>66,127 / 84,104</code> (<code>78.63%</code>) queries at <code>7.22 km/h</code> MAE vs. matched
-    <code>citywide_mean</code> <code>6.92 km/h</code>. Second, in the paired Dec 1–2 coupled cache study
-    (<code>1,408</code> dry + <code>1,405</code> rainy = <code>2,813</code> eligible), at <code>35%</code>
-    (<code>1,640</code> calls across 3 folds) <code>optimized_fixed</code> answers more target queries
-    (<code>470</code>, <code>83.29%</code> unknown, <code>10.34 km/h</code>) than <code>optimized_ml</code>
-    (<code>391</code>, <code>86.10%</code> unknown, <code>8.72 km/h</code>; <code>255</code> matched cases:
-    <code>8.90</code> fixed vs. <code>8.95</code> ML vs. <code>8.69 km/h</code> full), while the extreme 4-corridor
-    non-overlapping <code>--joint</code> stress test yields <code>96.30%–98.22%</code> unknown rates.</p>
+    Leave-Spines-Out CV removing source legs that share a directed edge with a withheld leg), zero-shot residual
+    <code>spatial_gbdt</code> cuts delay-ratio MAE from <code>0.6089</code> (<code>citywide_mean</code>, R&sup2; =
+    <code>0.1852</code>, <code>6.95 km/h</code>) and <code>0.5406</code> (<code>graph_idw</code>,
+    <code>6.22 km/h</code>) to <code>0.4533</code> (R&sup2; = <code>0.4679</code>, <code>5.27 km/h</code> MAE,
+    <code>96.6%</code> &plusmn;1-tier accuracy, <code>0.922</code> F1). Error stays low through <code>750 m</code>
+    (0–250 m: <code>5.11 km/h</code>; 250–750 m: <code>5.50 km/h</code>), extending coverage across <code>3,249</code>
+    unmonitored arterial/tertiary segments (<code>403.58 km</code>) at no extra API cost. Over a 7-day spine retirement
+    test (calibrated Nov 24–25 across <code>33</code> sweeps, off Nov 26–Dec 2 across <code>182</code> sweeps,
+    <code>71,771</code> obs), <code>calibrated_virtual_sensor_ridge</code> reaches R&sup2; = <code>0.8584</code>
+    (<code>2.60 km/h</code> MAE, <code>99.65%</code> &plusmn;1-tier) vs. <code>calibrated_time_only</code> (R&sup2; =
+    <code>0.6903</code>, <code>3.72 km/h</code>).</p>
+  <p>Two deployment tradeoffs stand out. First, the lightweight API estimator <code>midpoint_top3</code> (750 m)
+    answers <code>66,127 / 84,104</code> (<code>78.63%</code>) readings at <code>7.22 km/h</code> MAE vs. matched
+    <code>citywide_mean</code> <code>6.92 km/h</code>; on <code>622</code> common coupled cases offline
+    <code>spatial_gbdt</code> scores <code>7.60</code> vs. <code>8.75 km/h</code>. Second, in the paired Dec 1–2
+    coupled cache study (<code>1,408</code> dry + <code>1,405</code> rainy = <code>2,813</code> eligible), at
+    <code>35%</code> (<code>1,640</code> calls across 3 folds, 60-min expiry) <code>optimized_fixed</code> answers more
+    target readings (<code>470</code>, <code>83.29%</code> unknown, <code>10.34 km/h</code>) than
+    <code>optimized_ml</code> (<code>391</code>, <code>86.10%</code> unknown, <code>8.72 km/h</code>; <code>255</code>
+    matched cases: <code>8.90</code> fixed vs. <code>8.95</code> ML vs. <code>8.69 km/h</code> full polling); our
+    hypothesis, not yet measured, is that fixed rotation keeps border neighbour corridors fresher while ML concentrates
+    on volatile interior ones. The south-airport corridor <code>g34_tert</code> gets 0 of 310 answered under either
+    policy. In the extreme 4-corridor non-overlapping <code>--joint</code> stress test, <code>96.30%</code> of targets
+    stay unknown even with full polling (<code>97.87%</code> fixed, <code>98.22%</code> ML at 35%).</p>
 
   <figure>
     <img src="../results/stage_c/spatial_inference_comparison.png" alt="Stage C spatial inference and virtual sensors">
@@ -428,33 +501,77 @@
       generalization.</figcaption>
   </figure>
 
-  <h2>5. Operator UI, API Serving, Reliability Tests, and Limitations</h2>
-  <p><code>scripts/run_demo.sh</code> spins up Docker Compose serving FastAPI (<code>/predict/refresh</code>,
-    <code>/predict/schedule</code>, <code>/predict/spatial</code>) and <code>/map/</code>. Inside
-    <code>corridor_map_export.py</code>, the new <strong>Monitoring Control Panel</strong> embeds
-    <code>replay_policy_summary</code> to let operators sweep budgets (<code>10%–100%</code>), compare all scheduling
-    rules, view SLA status, inspect active vs. deferred corridors, and click any point to query
-    <code>POST /predict/spatial</code> live — explicitly labeled <em>Archived replay simulation (zero live Mapbox
-      requests)</em>. Automated tests (<code>unittest discover</code> + <code>node --test</code>) verify 20 sequential
-    API calls, stale-to-fresh state transitions, HTTP <code>422</code> recovery on malformed <code>NaN</code> payloads,
-    local-street blacklisting (<code>UNSUPPORTED_LOCAL_STREET</code>), and <code>750 m</code> cutoff abstention
-    (<code>OUTSIDE_VALIDATED_RADIUS</code>).</p>
-  <p>Key limitations: Beirut has no physical loop detectors, so accuracy is established via geometry-audited Mapbox
-    traces cross-checked on ten Google Maps corridors; no external logistics dispatcher field trial has been conducted
-    yet; and the interactive budget dial evaluates saved Dec 1–2 archives rather than live closed-loop quota throttling.
-  </p>
+  <h2>5. Operator Application, Serving, Reliability, and Reproduction</h2>
+  <p><code>sh scripts/run_demo.sh</code> (= <code>docker compose up --build</code>) serves FastAPI
+    (<code>/health</code>, <code>/model/info</code>, <code>/corridors</code>, <code>/predict/refresh</code>,
+    <code>/predict/schedule</code>, <code>/predict/spatial</code>, <code>/sweeps</code>, <code>/sweeps/decision</code>)
+    and <code>/map/</code> with no data download, no retraining and zero provider requests. The map opens on the
+    archived Stage B decision at Wed 2 Dec 08:07 Beirut: at 35% the ML scheduler polls 22 corridors and defers 39 to
+    cache, and the budget dial (10%–100%) and policy selector show the held-out results of every policy. The
+    <strong>held-out sweep picker</strong> takes any time on Dec 1–2 and a budget, snaps to the nearest of the 52 test
+    sweeps (within 15 min), and shows ML and fixed rotation side by side with that sweep's ground truth (outdated share,
+    ETA error, wrong segments); training-period times are refused (<code>TRAINING_PERIOD</code>), as are times with no
+    sweep nearby or outside Dec 1–2. Clicking the map queries <code>POST /predict/spatial</code> on archived snapshot
+    legs, which returns <code>INFERRED</code> (labelled as an estimate, not an observation) or abstains with
+    <code>UNSUPPORTED_LOCAL_STREET</code>, <code>OUTSIDE_SEARCH_RADIUS</code> (beyond 750 m) or
+    <code>NO_USABLE_PROBES</code> (nearby readings missing or older than 60 min).</p>
+  <p><strong>Final model.</strong> <code>models/selected_model.joblib</code> (<code>hist_gbdt__history</code>, Python
+    3.13.7, scikit-learn 1.9.1) is committed with SHA-256 <code>eb68b3fe…8617</code> in
+    <code>models/selected_model.json</code>; <code>/health</code> reports whether the loaded file matches it, and the API
+    refuses to start if the model's corridor or road-graph version differs from the served configuration.
+    <strong>Reliability.</strong> <code>docs/HARD_CASES.md</code> records the call budget being respected, abstention on
+    a 61-minute-old probe and recovery with a fresh one, HTTP <code>422</code> on malformed input with
+    <code>/health</code> still up, and the API refusing to start on a road-graph mismatch; 316 Python and 20 map-viewer
+    tests pass. <strong>Reproduction.</strong> <code>sh scripts/reproduce.sh</code> fetches the pinned archive, rebuilds
+    the map, archived decision and sweep picker with the shipped model in the same Docker image, and compares them with
+    <code>serving/</code>: <code>6/6</code> files identical from a fresh clone, with zero tolerance (a policy's decision
+    is only kept if it reproduces its published row exactly). Retraining is optional, is not bit-identical across
+    machines, and never replaces the served model.</p>
+  <p><strong>API budget.</strong> Before each collection run the collector counts the Mapbox requests already recorded
+    this month in its run log and refuses the run if that count plus the planned requests would exceed
+    <code>90,000</code>; one constant feeds the collector and the workflow, and tests check both and the refusal. The
+    count comes from the log, so a missing log counts as zero: the guard does not fail closed on a lost log, and the
+    10,000-call margin and Mapbox's own dashboard are the backstop.</p>
+
+  <h2>6. Failure Cases and Responsible ML</h2>
+  <ul>
+    <li><strong>ML does not always win:</strong> tied at 35% (26/52 sweeps each way); at 50% fixed rotation is ahead
+      on outdated rate (12.10% vs 12.57%) and catches more changes within 60 min (74.96% vs 70.72%).</li>
+    <li><strong>No rain in training:</strong> all 12 rainy sweeps are in validation (3) and test (9), which is why the
+      weather features could not help; behaviour in heavy rain is untested, although the 2 Dec 08:07 demo sweep is
+      itself rainy.</li>
+    <li><strong>Uneven data quality:</strong> about 9% of readings fail the route audit (10.8% in the eastern suburbs
+      and 10.0% on the central coast vs 4.5% on the northern corridor); one provider (Mapbox) is the ground truth.</li>
+  </ul>
+  <p><strong>Responsible ML.</strong> (1) <em>Abstention instead of guessing:</em> the refusal statuses above, Unknown
+    rendering on the map, and the coupled test where unknown rises to 83–86% rather than inventing values.
+    (2) <em>Data validity and provenance:</em> every reading is route-audited, every result is tied to the archive
+    commit, corridor version and road-graph hash (checked at API startup), and <code>/health</code> checks the model
+    checksum. (3) <em>Distribution shift and honest evaluation:</em> chronological split, a sweep picker that only
+    exposes held-out days, and stated shifts (no rain in training, two test days, offline replay rather than live
+    closed-loop polling). The archive holds route travel times for fixed public corridors and city-level weather: no
+    personal data.</p>
+
+  <h2>7. Recommendation</h2>
+  <p>If the quota covers polling every corridor (as Mapbox's free tier does today at 47.6%), poll everything. When the
+    budget binds, fixed rotation is a fine default around 35–50% of the full budget; ML pays off at tight (10–20%) or
+    generous (75%) budgets. Prefer fixed rotation when estimates for unmonitored roads matter, and keep the current
+    method if the provider, corridor set or road graph changes before the model is revalidated.</p>
 
   <div class="callout">
     <strong>Team Contributions:</strong> <strong>Alex Chbib</strong> led road-graph extraction, serverless collection,
     Stage C research, Google cross-checks, FastAPI serving, and UI/reliability upgrades. <strong>Sarmad Osman</strong>
-    contributed corridor QA, automated route-geometry auditing, temporal replay infrastructure, evaluation fixes, and
-    experiment coordination. <strong>Raymond Masri</strong> implemented the Stage A spatial coverage benchmark,
-    controlled waypoint ablations, viewer tests, and comparative analysis. <strong>Ricardo Ghossoub</strong> led
-    presentation design, comparative review, demo integration, and Path A workflow validation.
+    contributed corridor QA, automated route-geometry auditing, temporal replay infrastructure, evaluation fixes,
+    experiment coordination, and the API hard-case evidence report. <strong>Raymond Masri</strong> implemented the
+    Stage A spatial coverage benchmark, controlled waypoint ablations and viewer tests, and in the final week the
+    archived scheduling decision with API–replay parity, the shipped model with checksum checks, the one-command start
+    and reproduction script, the 90,000-call guard, and the held-out sweep picker with bootstrap intervals.
+    <strong>Ricardo Ghossoub</strong> led product framing, presentation design, comparative review, demo integration,
+    and Path A workflow validation.
   </div>
 
-  <p class="meta"><a href="../results/README.md">Reproducible Evidence Index</a> · <a
-      href="../docs/SUBMISSION_REVIEW.md">Path A 13-Criterion Audit</a> · <a
+  <p class="meta"><a href="../README.md">README</a> · <a href="../results/README.md">Reproducible Evidence Index</a> ·
+    <a href="../docs/SUBMISSION_REVIEW.md">Path A 13-Criterion Audit</a> · <a
       href="https://docs.mapbox.com/api/navigation/directions/">Mapbox Directions</a> · <a
       href="https://www.openstreetmap.org/copyright">OpenStreetMap</a> · <a
       href="https://open-meteo.com/en/docs">Open-Meteo</a></p>

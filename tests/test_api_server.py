@@ -37,10 +37,11 @@ class ApiServerTests(unittest.TestCase):
         directory = tempfile.TemporaryDirectory()
         cls.addClassCleanup(directory.cleanup)
         root = Path(directory.name)
+        cls.model_path = root / "model.joblib"
         frame = pd.DataFrame({"age_minutes": [0.0, 1.0]})
         estimator = DummyClassifier(strategy="prior").fit(frame, [0, 1])
         joblib.dump({"estimator": estimator, "features": ["age_minutes"], "candidate_id": "test_prior"},
-                    root / "model.joblib")
+                    cls.model_path)
         (root / "index.html").write_text("Greater Beirut Corridors", encoding="utf-8")
         (root / "legacy_report.json").write_text(json.dumps({
             "best_model": "spatial_gbdt", "best_model_metrics": {"delay_ratio_mae": 0.1},
@@ -48,7 +49,7 @@ class ApiServerTests(unittest.TestCase):
         cls.server = subprocess.Popen(
             [sys.executable, "-m", "uvicorn", "traffic_sensing.api:app",
              "--host", "127.0.0.1", "--port", str(cls.port), "--log-level", "warning"],
-            env={**os.environ, "MODEL_PATH": str(root / "model.joblib"), "MAP_DIR": str(root),
+            env={**os.environ, "MODEL_PATH": str(cls.model_path), "MAP_DIR": str(root),
                  "SPATIAL_REPORT_PATH": str(root / "legacy_report.json")},
         )
         cls.addClassCleanup(cls.stop_server)
@@ -121,6 +122,10 @@ class ApiServerTests(unittest.TestCase):
         self.assertEqual(len(sched["selected_to_poll"]), 2)
         self.assertEqual(len(sched["deferred_to_cache"]), 1)
         self.assertTrue(sched["selected_to_poll"][0]["sentinel"])
+        self.observed = (
+            f"HTTP {st2}, {len(sched['selected_to_poll'])} selected, "
+            f"{len(sched['deferred_to_cache'])} deferred."
+        )
         st3, next_slot = _http_json(f"{self.base_url}/predict/schedule", {
             **sched_req, "decision_at": sched["decision_at"],
             "last_sentinel_at": sched["last_sentinel_at_if_dispatched"],
@@ -256,6 +261,7 @@ class ApiServerTests(unittest.TestCase):
             {"lat": lat, "lon": lon, "highway": probe["highway"], "live_leg_delays": {leg_id: 1.7}, "leg_ages_minutes": {leg_id: 61}},
         )
         self.assertEqual(stale["status"], "NO_USABLE_PROBES")
+        self.assertIsNone(stale["estimated_delay_ratio"])
         _, recovered = _http_json(
             f"{self.base_url}/predict/spatial",
             {"lat": lat, "lon": lon, "highway": probe["highway"], "live_leg_delays": {leg_id: 1.7}, "leg_ages_minutes": {leg_id: 5}},
@@ -277,6 +283,32 @@ class ApiServerTests(unittest.TestCase):
         st_ok, h = _http_json(f"{self.base_url}/health")
         self.assertEqual(st_ok, 200)
         self.assertTrue(h["model_loaded"])
+        self.observed = (
+            f"`{stale['status']}` with no estimate, then `{recovered['status']}` with a fresh probe. "
+            f"Malformed request returned HTTP {err.exception.code}. `/health` returned HTTP {st_ok}."
+        )
+
+    def test_startup_refuses_model_graph_mismatch(self) -> None:
+        from traffic_sensing.api import DEFAULT_CORRIDORS_CONFIG
+
+        config = json.loads(DEFAULT_CORRIDORS_CONFIG.read_text(encoding="utf-8"))
+        bundle = joblib.load(self.model_path)
+        bundle["corridors_version"] = config["corridors_version"]
+        bundle["graph_version"] = f"{config['graph_version']}-mismatch"
+        mismatched_model = self.model_path.with_name("mismatched_model.joblib")
+        joblib.dump(bundle, mismatched_model)
+
+        process = subprocess.run(
+            [sys.executable, "-m", "uvicorn", "traffic_sensing.api:app",
+             "--host", "127.0.0.1", "--port", "0"],
+            env={**os.environ, "MODEL_PATH": str(mismatched_model)},
+            capture_output=True, text=True, timeout=20, check=False,
+        )
+        self.assertNotEqual(process.returncode, 0, process.stderr)
+        message = "Incompatible graph_version"
+        self.assertIn(f"{message} in {mismatched_model}.", process.stderr)
+        self.assertIn("Application startup failed", process.stderr)
+        self.observed = f"Uvicorn exited with code {process.returncode} and reported `{message}`."
 
     def test_exported_map_contains_monitoring_panel(self) -> None:
         from traffic_sensing.corridor_map_export import _build_html_page

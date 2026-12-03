@@ -106,12 +106,14 @@ class ApiServerTests(unittest.TestCase):
         self.assertTrue(0.0 <= pred["refresh_probability"] <= 1.0)
         self.assertIn(pred["recommended_action"], ("POLL_NOW", "USE_CACHE"))
 
+        # The schedule derives calendar features from its decision time, so items omit them.
+        item = {k: v for k, v in sample.items() if k not in ("hour_beirut", "day_of_week", "is_weekend")}
         sched_req = {
             "budget_calls": 2,
             "corridors": [
-                sample,
-                {**sample, "corridor_id": "c02_south_airport_inbound", "age_minutes": 180.0, "last_delay_ratio": 2.1},
-                {**sample, "corridor_id": "c03_ring_hamra_westbound", "age_minutes": 5.0, "last_delay_ratio": 1.02},
+                item,
+                {**item, "corridor_id": "c02_south_airport_inbound", "age_minutes": 180.0, "last_delay_ratio": 2.1},
+                {**item, "corridor_id": "c03_ring_hamra_westbound", "age_minutes": 5.0, "last_delay_ratio": 1.02},
             ],
         }
         st2, sched = _http_json(f"{self.base_url}/predict/schedule", sched_req)
@@ -134,7 +136,7 @@ class ApiServerTests(unittest.TestCase):
 
     def test_schedule_rejects_non_finite_age_before_selecting_sentinel(self) -> None:
         url = f"{self.base_url}/predict/schedule"
-        features = {"last_delay_ratio": 1.5, "last_speed_kph": 25.0, "hour_beirut": 8.5}
+        features = {"last_delay_ratio": 1.5, "last_speed_kph": 25.0}
         older = {**features, "corridor_id": "c01_north_coastal_inbound", "age_minutes": 100}
         newer = {**features, "corridor_id": "c03_ring_hamra_westbound", "age_minutes": 5}
         valid = {"budget_calls": 1, "corridors": [older, newer]}
@@ -231,9 +233,6 @@ class ApiServerTests(unittest.TestCase):
             "last_speed_kph": 26.0,
             "last_delay_delta": 0.1,
             "last_tier": 1,
-            "hour_beirut": 8.5,
-            "day_of_week": 2,
-            "is_weekend": 0,
         }
         # 20 consecutive scheduling + spatial requests succeed cleanly
         for i in range(10):

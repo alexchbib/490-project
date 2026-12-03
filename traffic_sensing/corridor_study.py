@@ -906,6 +906,7 @@ def replay_corridor_policies(
     policies: tuple[str, ...] = ("random_fixed", "optimized_fixed", "peak_hour", "optimized_oldest_first",
                                 "historical_change", "optimized_ml", "hindsight_oracle"),
     cache_observer=None,
+    decision_observer=None,
 ) -> tuple[list[dict[str, Any]], dict[str, Any]]:
     """Replay fixed, peak-hour, oldest-first, historical-change and ML policies."""
     history_weights = historical_change_weights or {}
@@ -1077,6 +1078,7 @@ def replay_corridor_policies(
             quota = quotas[k]
 
             chosen_cids: list[str] = []
+            decision_scores = leg_probabilities = leg_features = sentinel = None
             if quota > 0:
                 if policy_name in ("random_fixed", "optimized_fixed", "peak_hour"):
                     for _ in range(quota):
@@ -1096,6 +1098,7 @@ def replay_corridor_policies(
                         scores.append((gain, cid))
                     scores.sort(key=lambda item: (-item[0], item[1]))
                     chosen_cids = [cid for _, cid in scores[:quota]]
+                    decision_scores = {cid: gain for gain, cid in scores}
                 elif policy_name == "optimized_ml":
                     w_ctx = causal_weather_at(weather_records, t_k)
                     hour_block = sentinel_block(t_k)
@@ -1111,8 +1114,10 @@ def replay_corridor_policies(
                         lid: max(0.0, (t_k - obs["req_ts"]).total_seconds() / 60)
                         for lid, obs in latest_cached.items()
                     }
-                    ranked, _, sentinel = rank_refresh_corridors(
-                        corridor_legs, leg_length_m, dict(zip(feat_lids, probs)), leg_ages,
+                    leg_probabilities = dict(zip(feat_lids, probs))
+                    leg_features = dict(zip(feat_lids, feat_rows))
+                    ranked, decision_scores, sentinel = rank_refresh_corridors(
+                        corridor_legs, leg_length_m, leg_probabilities, leg_ages,
                         quota, last_sentinel_hour != hour_block,
                     )
                     chosen_cids = ranked[:quota]
@@ -1136,6 +1141,17 @@ def replay_corridor_policies(
                         oracle_scores.append((gain, tie_err, cid))
                     oracle_scores.sort(key=lambda item: (-item[0], -item[1], item[2]))
                     chosen_cids = [cid for _, _, cid in oracle_scores[:quota]]
+
+            if decision_observer is not None:
+                decision_observer({
+                    "policy": policy_name, "budget_fraction": budget_fraction, "seed": seed,
+                    "snapshot_id": ordered_snaps[k], "decision_at": t_k, "quota": quota,
+                    "calls_spent_before": spent, "selected": list(chosen_cids),
+                    "corridor_scores": decision_scores, "sentinel": sentinel,
+                    "leg_probabilities": leg_probabilities, "leg_features": leg_features,
+                    "cache": dict(latest_cached),
+                    "sweep_readings": snap_corridor_obs[k],
+                })
 
             # Spend at selection. Only eligible returned readings can enter the cache.
             spent += len(chosen_cids)

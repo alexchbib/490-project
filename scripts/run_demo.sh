@@ -22,5 +22,5 @@ tar -xf "$archive_file" -C "$archive_root"
 
 docker compose build
 docker compose run --rm beirut-traffic-api python -m traffic_sensing.prepare_demo \
-    --data-dir "$archive_root/$archive_path"
+    --data-dir "$archive_root/$archive_path" --published results/stage_b/policy_comparison.csv
 docker compose up --force-recreate

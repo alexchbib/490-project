@@ -245,6 +245,14 @@ def _build_html_page(has_local_vendor: bool) -> str:
   .baseline-note.ok {{
     background: rgba(56, 189, 248, 0.12); border-color: rgba(56, 189, 248, 0.3); color: #bae6fd;
   }}
+  .decision-note {{
+    margin-top: 8px; padding: 7px 9px; border-radius: 6px; font-size: 11px; line-height: 1.45;
+    background: rgba(148, 163, 184, 0.12); border: 1px solid rgba(148, 163, 184, 0.3); color: #e2e8f0;
+  }}
+  .decision-note.ok {{ background: rgba(34, 197, 94, 0.10); border-color: rgba(34, 197, 94, 0.35); }}
+  .decision-note button {{ margin-top: 6px; }}
+  .agg-note {{ margin-top: 8px; font-size: 10.5px; color: #94a3b8; line-height: 1.35; }}
+  .swatch-dotted {{ display: inline-block; width: 14px; height: 0; border-top: 2.5px dotted #94a3b8; margin-right: 7px; vertical-align: middle; }}
   .legend {{
     position: fixed; bottom: 22px; left: 14px; z-index: 1000;
     background: rgba(15, 23, 42, 0.94); border: 1px solid rgba(148, 163, 184, 0.28);
@@ -280,7 +288,7 @@ def _build_html_page(has_local_vendor: bool) -> str:
   </div>
   <div id="baseline-note" class="baseline-note" style="display:none;"></div>
   <div class="ctrl-card" id="monitoring-panel">
-    <h3>Monitoring Control <span class="sim-badge">Replay Simulation</span></h3>
+    <h3>Monitoring Control <span class="sim-badge">Archived Replay</span></h3>
     <div style="font-size:10.5px;color:#94a3b8;line-height:1.35;">Archived replay simulation (zero live Mapbox requests).</div>
     <label class="field" for="replay-budget">Polling Budget</label>
     <select id="replay-budget">
@@ -300,7 +308,9 @@ def _build_html_page(has_local_vendor: bool) -> str:
       <option value="peak_hour">Peak-Hour Rule (3x Rush)</option>
       <option value="random_fixed">Random Fixed Rotation</option>
     </select>
-    <div class="stats-grid" style="margin-top:7px;">
+    <div id="decision-status" class="decision-note">Loading archived scheduling decision...</div>
+    <div class="agg-note">Stage B replay aggregates for this budget and policy over the whole held-out test period (all decisions), not only the decision shown on the map:</div>
+    <div class="stats-grid" style="margin-top:5px;">
       <div class="stat-box"><div class="stat-label">Scheduled Requests / 30d</div><div class="stat-val" id="sim-monthly">47,580</div></div>
       <div class="stat-box"><div class="stat-label">Request Reduction</div><div class="stat-val" id="sim-reduction">0%</div></div>
       <div class="stat-box"><div class="stat-label">Replay Outdated / Unk</div><div class="stat-val" id="sim-outdated">--</div></div>
@@ -332,8 +342,71 @@ def _build_html_page(has_local_vendor: bool) -> str:
   <div><span class="swatch" style="background:#94a3b8;"></span>Missing Corridor Poll</div>
   <div id="legend-inferred"><span class="swatch-dashed"></span>Inferred Arterial (Stage C)</div>
   <div><span class="swatch" style="background:#475569;height:2px;"></span>Unmonitored Road (Unknown)</div>
+  <div id="legend-decision" style="display:none;">
+    <div style="font-weight:700;margin:6px 0 4px;color:#38bdf8;">Archived Scheduling Decision</div>
+    <div><span class="swatch" style="background:#e2e8f0;height:5px;"></span>Polled at decision (observed)</div>
+    <div><span class="swatch-dashed" style="border-top-color:#e2e8f0;"></span>Deferred (cached reading)</div>
+    <div><span class="swatch-dotted"></span>Unknown (no usable reading)</div>
+    <div style="font-size:10.5px;color:#94a3b8;">Line color is congestion; line style is the decision.</div>
+  </div>
 </div>
 {js_tag}
+<script id="decision-logic">
+function decisionLegStates(decision, legCorridor, lookupRecord, decisionAtMs) {{
+  const selected = new Set(decision.selected_to_poll);
+  const states = {{}};
+  for (const [lid, cid] of Object.entries(legCorridor)) {{
+    const corridorSelected = selected.has(cid);
+    const fresh = corridorSelected ? (decision.returned_readings[lid] || null) : null;
+    const reading = fresh || decision.pre_decision_cache[lid] || null;
+    states[lid] = {{
+      state: fresh ? "observed" : reading ? "cached" : "unknown",
+      corridorSelected,
+      pollRejected: corridorSelected && !fresh,
+      reading,
+      rec: reading ? lookupRecord(reading.snapshot_id, lid) : null,
+      ageMin: reading ? Math.max(0, Math.round((decisionAtMs - Date.parse(reading.observed_at)) / 60000)) : null,
+    }};
+  }}
+  return states;
+}}
+
+// The operator's own readings at the archived decision (observed or cached, with exact ages),
+// so /predict/spatial applies its 60-minute freshness rule to what the operator actually had.
+function operatorSpatialInputs(legView, decisionAtMs) {{
+  const live_leg_delays = {{}}, leg_ages_minutes = {{}};
+  for (const [lid, v] of Object.entries(legView)) {{
+    const ratio = v.rec && !v.rec.detour_flag ? v.rec.static_delay_ratio : null;
+    if (!v.reading || !Number.isFinite(ratio) || ratio <= 0) continue;
+    live_leg_delays[lid] = ratio;
+    leg_ages_minutes[lid] = Math.max(0, (decisionAtMs - Date.parse(v.reading.observed_at)) / 60000);
+  }}
+  return {{ live_leg_delays, leg_ages_minutes }};
+}}
+
+const SPATIAL_REFUSALS = {{
+  UNSUPPORTED_LOCAL_STREET: "Local streets are outside the validated scope, so the API declines to estimate them.",
+  OUTSIDE_SEARCH_RADIUS: "No monitored corridor probe lies within the search radius.",
+  NO_USABLE_PROBES: "Nearby probes have no usable reading (missing, failed route checks, or older than 60 min).",
+}};
+
+// Separates an API failure (HTTP error, unreadable or unexpected body) from a deliberate refusal.
+function classifySpatialResponse(httpOk, httpStatus, body) {{
+  if (!httpOk) {{
+    const detail = body && body.detail != null
+      ? (typeof body.detail === "string" ? body.detail : JSON.stringify(body.detail)) : "no error detail";
+    return {{ kind: "failure", title: `API request failed (HTTP ${{httpStatus}})`, detail }};
+  }}
+  if (!body || typeof body.status !== "string") {{
+    return {{ kind: "failure", title: "API returned an unreadable response", detail: "no status field" }};
+  }}
+  if (body.status === "INFERRED") return {{ kind: "inferred", title: "API: INFERRED", detail: "" }};
+  if (SPATIAL_REFUSALS[body.status]) {{
+    return {{ kind: "refusal", title: `API refused: ${{body.status}}`, detail: SPATIAL_REFUSALS[body.status] }};
+  }}
+  return {{ kind: "failure", title: `API returned an unknown status: ${{body.status}}`, detail: "" }};
+}}
+</script>
 <script>
 const TIER_COLORS = {{ 0: "#22c55e", 1: "#eab308", 2: "#f97316", 3: "#ef4444" }};
 const TIER_LABELS = {{ 0: "Free Flow", 1: "Moderate", 2: "Heavy", 3: "Severe Jam" }};
@@ -348,18 +421,116 @@ let geoBase = null;
 let snapData = null;
 let unmonData = null;
 let currentSnap = null;
+let currentLegView = null;
 let currentSnapIdx = 0;
 let apiClickActive = false;
+let decisionData = null;
+const sidIndex = {{}};
+const legCorridor = {{}};
 
-function simulatedActiveCorridorSet(budgetFrac, snapIdx, policyName) {{
-  if (!geoBase || budgetFrac >= 0.999) return null;
-  const cids = [...new Set(geoBase.features.map(f => f.properties.corridor_id))].sort();
-  const k = Math.max(1, Math.round(cids.length * budgetFrac));
-  const shift = (policyName === "optimized_ml" ? 17 : policyName === "peak_hour" ? 9 : 1) * snapIdx;
-  const start = ((shift % cids.length) + cids.length) % cids.length;
-  const active = new Set();
-  for (let i = 0; i < k; i++) active.add(cids[(start + i) % cids.length]);
-  return active;
+function lookupRecord(sid, lid) {{
+  const i = sidIndex[sid];
+  return i == null ? null : (snapData.snapshots[i].legs[lid] || null);
+}}
+
+function fmtBeirut(iso) {{
+  return new Date(iso).toLocaleString("en-GB", {{
+    timeZone: "Asia/Beirut", day: "numeric", month: "short", hour: "2-digit", minute: "2-digit"
+  }});
+}}
+
+function decisionContext(snap, bKey, policy) {{
+  if (!decisionData) return {{ status: "none" }};
+  if (snap.snapshot_id !== decisionData.decision_snapshot_id) return {{ status: "other_snapshot" }};
+  const dec = (decisionData.decisions[bKey] || {{}})[policy];
+  if (dec) return {{ status: "ok", decision: dec }};
+  const reason = ((decisionData.unavailable || {{}})[bKey] || {{}})[policy]
+    || "No archived decision was exported for this budget and policy.";
+  return {{ status: "unavailable", reason }};
+}}
+
+function renderDecisionStatus(ctx) {{
+  const el = document.getElementById("decision-status");
+  const pSel = document.getElementById("replay-policy");
+  const policyLabel = pSel.options[pSel.selectedIndex].text;
+  const pct = Math.round(Number(document.getElementById("replay-budget").value) * 100);
+  const sweepNote = "The map shows the archived full sweep (every corridor was collected).";
+  el.className = "decision-note" + (ctx.status === "ok" ? " ok" : "");
+  document.getElementById("legend-decision").style.display = ctx.status === "ok" ? "block" : "none";
+  if (ctx.status === "ok") {{
+    const d = ctx.decision;
+    const model = d.policy === "optimized_ml" && decisionData.stage_b_model
+      ? ` Model: ${{decisionData.stage_b_model.candidate_id}}.` : "";
+    const sentinel = d.sentinel ? ` Sentinel: ${{d.sentinel}}.` : "";
+    const parityStatus = d.api_parity ? d.api_parity.status : null;
+    const parity = parityStatus === "api_selection_matches_replay"
+      ? " POST /predict/schedule with these inputs selects the same corridors."
+      : parityStatus === "api_selection_differs"
+        ? " <b>Warning:</b> POST /predict/schedule selects different corridors for these inputs." : "";
+    el.innerHTML = `<b>Archived decision</b> · ${{decisionData.decision_at_beirut}} Beirut · ${{policyLabel}} @ ${{pct}}%<br>` +
+      `${{d.selected_to_poll.length}} corridors polled (slot quota ${{d.quota}}), ` +
+      `${{d.deferred_to_cache.length}} deferred to their cached readings.${{sentinel}}${{model}}<br>` +
+      `<span style="color:#94a3b8;">${{d.score_definition}} Replayed aggregate matches the published Stage B result.${{parity}}</span>`;
+    return;
+  }}
+  const jump = decisionData && decisionData.decision_snapshot_id in sidIndex
+    ? `<br><button id="jump-decision" class="theme-btn" type="button">Jump to archived decision (${{decisionData.decision_at_beirut}})</button>`
+    : "";
+  if (ctx.status === "unavailable") {{
+    el.innerHTML = `Per-corridor scheduling decision unavailable for ${{policyLabel}} @ ${{pct}}%: ${{ctx.reason}}<br>${{sweepNote}}`;
+  }} else if (ctx.status === "other_snapshot") {{
+    el.innerHTML = `Per-corridor scheduling decision unavailable for this archived snapshot. ${{sweepNote}}${{jump}}`;
+  }} else {{
+    el.innerHTML = `Per-corridor scheduling decisions were not exported for this map. ${{sweepNote}}`;
+  }}
+  const btn = document.getElementById("jump-decision");
+  if (btn) btn.addEventListener("click", () => renderSnapshot(sidIndex[decisionData.decision_snapshot_id]));
+}}
+
+function legStyle(rec, view) {{
+  const color = rec && !rec.detour_flag ? (TIER_COLORS[rec.tier] || "#94a3b8") : "#94a3b8";
+  if (!view) return {{ color, weight: 4.4, opacity: 0.92, dashArray: null }};
+  if (view.state === "observed") return {{ color, weight: 5.0, opacity: 0.95, dashArray: null }};
+  if (view.state === "cached") return {{ color, weight: 3.0, opacity: 0.6, dashArray: "6, 4" }};
+  return {{ color: "#94a3b8", weight: 2.4, opacity: 0.55, dashArray: "1, 5" }};
+}}
+
+function legPopup(p, rec, view, decision, sweepLabel) {{
+  let status = "";
+  if (view) {{
+    const score = decision.corridor_scores ? decision.corridor_scores[p.corridor_id] : null;
+    const scoreText = score != null ? ` · score ${{score}}` : "";
+    if (view.corridorSelected) {{
+      const rank = decision.selected_to_poll.indexOf(p.corridor_id) + 1;
+      const sentinel = decision.sentinel === p.corridor_id ? ", 3-hour sentinel" : "";
+      status += `Decision: <b>Selected for polling</b> (rank ${{rank}} of ${{decision.selected_to_poll.length}}${{scoreText}}${{sentinel}})<br>`;
+    }} else {{
+      status += `Decision: <b>Deferred</b> (kept its cached reading${{scoreText}})<br>`;
+    }}
+    const prob = decision.leg_change_probability ? decision.leg_change_probability[p.leg_id] : null;
+    if (prob != null) status += `Predicted change probability: ${{Math.round(prob * 100)}}%<br>`;
+    if (view.state === "observed") {{
+      status += `State: <b>Observed</b> by this poll (requested ${{fmtBeirut(view.reading.observed_at)}}, ` +
+        `available ${{fmtBeirut(view.reading.available_at)}})<br>`;
+    }} else if (view.state === "cached") {{
+      status += `State: <b>Cached</b> reading observed ${{fmtBeirut(view.reading.observed_at)}} ` +
+        `(age ${{view.ageMin}} min at decision)<br>`;
+    }} else {{
+      status += "State: <b>Unknown</b> (no usable cached reading at decision time)<br>";
+    }}
+    if (view.pollRejected) status += "<i>The poll returned no usable reading for this leg (missing or failed route checks).</i><br>";
+  }} else if (rec && !rec.detour_flag) {{
+    status += `State: <b>Observed</b> in archived full sweep ${{sweepLabel}}<br>`;
+  }} else {{
+    status += `State: <b>Unknown</b> (${{rec ? "observation failed route checks" : "no reading in this sweep"}})<br>`;
+  }}
+  const details = rec && !rec.detour_flag
+    ? `Recorded duration: <b>${{rec.duration_sec}}s</b> (Baseline: ${{rec.baseline_ff_sec}}s, ${{rec.baseline_source}})<br>` +
+      `Delay Ratio: <b>${{rec.delay_ratio}}x</b> | Speed: <b>${{rec.live_speed_kph}} km/h</b><br>` +
+      `Distance: ${{rec.distance_m}}m (Exp: ${{p.expected_distance_m}}m)<br>` +
+      `Known congestion annotations: ${{rec.live_probe_pct != null ? Math.round(rec.live_probe_pct * 100) + "%" : "n/a"}}`
+    : "";
+  return `<b>${{p.corridor_id}}</b> (Leg ${{p.leg_index}})<br>Highway: ${{p.dominant_highway}}<br>` + status + details;
 }}
 
 function updateMonitoringPanel() {{
@@ -446,6 +617,7 @@ function buildUnmonitoredPopup(f) {{
   const inf = showInferred ? computeInferredState(f, currentSnap) : null;
   if (inf) {{
     return `<b>Inferred ${{hw}} (graph-neighbor weighted average)</b><br>` +
+      `State: <b>Inferred</b> (estimate from nearby corridor readings, not an observation)<br>` +
       `Est. Delay Ratio: <b>${{inf.delay_ratio}}x</b> (${{TIER_LABELS[inf.tier]}})<br>` +
       `Nearest configured probe: <b>${{p.infer_dist_m}} m</b>`;
   }}
@@ -476,13 +648,25 @@ function renderBaselineNote(summary, si) {{
 function renderSnapshot(idx) {{
   if (!geoBase || !snapData) return;
   const snap = snapData.snapshots[idx];
-  currentSnap = snap;
   currentSnapIdx = idx;
   const filterCid = document.getElementById("corridor-filter").value;
-  const budgetFrac = Number((document.getElementById("replay-budget") || {{ value: "1.0" }}).value);
+  const bKey = (document.getElementById("replay-budget") || {{ value: "1.0" }}).value;
   const policyName = (document.getElementById("replay-policy") || {{ value: "optimized_fixed" }}).value;
-  const activeSet = simulatedActiveCorridorSet(budgetFrac, idx, policyName);
+  const ctx = decisionContext(snap, bKey, policyName);
+  const decision = ctx.status === "ok" ? ctx.decision : null;
+  const legView = decision
+    ? decisionLegStates(decision, legCorridor, lookupRecord, Date.parse(decisionData.decision_at))
+    : null;
+  currentLegView = legView;
+  if (legView) {{
+    const known = {{}};
+    for (const [lid, v] of Object.entries(legView)) if (v.rec) known[lid] = v.rec;
+    currentSnap = {{ ...snap, legs: known }};
+  }} else {{
+    currentSnap = snap;
+  }}
   updateMonitoringPanel();
+  renderDecisionStatus(ctx);
   document.getElementById("snap-select").value = String(idx);
   document.getElementById("snap-slider").value = String(idx);
 
@@ -491,39 +675,19 @@ function renderSnapshot(idx) {{
 
   geoLayer = L.geoJSON(geoBase, {{
     filter: (f) => filterCid === "ALL" || f.properties.corridor_id === filterCid,
-    style: (f) => {{
-      const rec = snap.legs[f.properties.leg_id];
-      const color = rec && !rec.detour_flag ? (TIER_COLORS[rec.tier] || "#94a3b8") : "#94a3b8";
-      const simDeferred = activeSet && !activeSet.has(f.properties.corridor_id);
-      return {{
-        color,
-        weight: simDeferred ? 3.0 : 4.4,
-        opacity: simDeferred ? 0.35 : 0.92,
-        dashArray: simDeferred ? "6, 4" : null,
-      }};
-    }},
+    style: (f) => legStyle(currentSnap.legs[f.properties.leg_id], legView ? legView[f.properties.leg_id] : null),
     onEachFeature: (f, layer) => {{
       const p = f.properties;
-      const rec = snap.legs[p.leg_id];
-      const simDeferred = activeSet && !activeSet.has(p.corridor_id);
+      const rec = currentSnap.legs[p.leg_id];
+      const view = legView ? legView[p.leg_id] : null;
       if (rec && rec.detour_flag) detours += 1;
       if (rec && !rec.detour_flag) {{
         if (rec.live_speed_kph != null) speeds.push(rec.live_speed_kph);
         if (rec.live_probe_pct != null) probes.push(rec.live_probe_pct);
       }}
-      const simTag = simDeferred ? `<br><i>Simulation: Deferred to cache at ${{Math.round(budgetFrac * 100)}}% slot budget</i>` : "";
-      const body = rec && rec.detour_flag
-        ? `<b>${{p.corridor_id}}</b><br>State: <b>Unknown</b> (observation failed route checks).${{simTag}}`
-        : rec
-        ? `<b>${{p.corridor_id}}</b> (Leg ${{p.leg_index}})<br>` +
-          `Highway: ${{p.dominant_highway}}<br>` +
-          `Recorded duration: <b>${{rec.duration_sec}}s</b> (Baseline: ${{rec.baseline_ff_sec}}s, ${{rec.baseline_source}})<br>` +
-          `Delay Ratio: <b>${{rec.delay_ratio}}x</b> | Speed: <b>${{rec.live_speed_kph}} km/h</b><br>` +
-          `Distance: ${{rec.distance_m}}m (Exp: ${{p.expected_distance_m}}m)<br>` +
-          `Known congestion annotations: ${{rec.live_probe_pct != null ? Math.round(rec.live_probe_pct * 100) + "%" : "n/a"}}${{simTag}}`
-        : `<b>${{p.corridor_id}}</b><br>No observation in this snapshot.`;
-      layer.bindPopup(body);
-      layer.bindTooltip(`${{p.corridor_id}} | ${{rec && !rec.detour_flag ? rec.live_speed_kph + " km/h (" + rec.delay_ratio + "x)" : "Unknown"}}${{simDeferred ? " [cached]" : ""}}`);
+      layer.bindPopup(legPopup(p, rec, view, decision, snap.beirut_label));
+      const stateTag = !view ? "" : view.state === "cached" ? ` [cached ${{view.ageMin}} min]` : ` [${{view.state}}]`;
+      layer.bindTooltip(`${{p.corridor_id}} | ${{rec && !rec.detour_flag ? rec.live_speed_kph + " km/h (" + rec.delay_ratio + "x)" : "Unknown"}}${{stateTag}}`);
     }}
   }}).addTo(map);
   if (unmonitoredLayer && map.hasLayer(unmonitoredLayer)) {{
@@ -542,18 +706,24 @@ function renderSnapshot(idx) {{
   document.getElementById("st-weather").textContent = w && w.weather_missing === 0 && w.temperature_c != null
     ? `${{w.temperature_c}}°C · ${{w.rain_condition ? "Rain" : "Dry"}}`
     : "Missing";
-  document.getElementById("meta-line").textContent = `${{snap.beirut_label}} (${{snap.provider}}) · ${{Object.keys(snap.legs).length}} legs`;
+  const viewNote = legView ? " · operator view at archived decision" : "";
+  document.getElementById("meta-line").textContent =
+    `${{snap.beirut_label}} (${{snap.provider}}) · ${{Object.keys(currentSnap.legs).length}} legs${{viewNote}}`;
 }}
 
 Promise.all([
   fetch("latest_corridors.geojson").then(r => r.json()),
   fetch("snapshots.json").then(r => r.json()),
-  fetch("unmonitored_roads.geojson").then(r => r.ok ? r.json() : {{ features: [] }}).catch(() => ({{ features: [] }}))
+  fetch("unmonitored_roads.geojson").then(r => r.ok ? r.json() : {{ features: [] }}).catch(() => ({{ features: [] }})),
+  fetch("scheduling_decision.json").then(r => r.ok ? r.json() : null).catch(() => null)
 ])
-  .then(([geo, snaps, unmon]) => {{
+  .then(([geo, snaps, unmon, decision]) => {{
     geoBase = geo;
     snapData = snaps;
     unmonData = unmon;
+    decisionData = decision;
+    snaps.snapshots.forEach((s, i) => {{ sidIndex[s.snapshot_id] = i; }});
+    geo.features.forEach(f => {{ legCorridor[f.properties.leg_id] = f.properties.corridor_id; }});
     const si = snaps.spatial_inference || {{}};
     if (si.radius_m > 0) {{
       document.getElementById("legend-inferred").innerHTML =
@@ -612,38 +782,61 @@ Promise.all([
     map.on("click", (ev) => {{
       if (!apiClickActive) return;
       const hw = document.getElementById("api-highway").value;
+      const query = {{
+        lat: Number(ev.latlng.lat.toFixed(6)),
+        lon: Number(ev.latlng.lng.toFixed(6)),
+        highway: hw,
+      }};
+      const operatorView = currentLegView !== null;
+      const body = operatorView
+        ? {{ ...query, ...operatorSpatialInputs(currentLegView, Date.parse(decisionData.decision_at)) }}
+        : {{ ...query, snapshot_index: currentSnapIdx }};
+      const source = operatorView
+        ? `operator's readings at the archived decision (${{decisionData.decision_at_beirut}} Beirut)`
+        : `archived full sweep ${{snapData.snapshots[currentSnapIdx].beirut_label}}`;
       fetch("/predict/spatial", {{
         method: "POST",
         headers: {{ "Content-Type": "application/json" }},
-        body: JSON.stringify({{
-          lat: Number(ev.latlng.lat.toFixed(6)),
-          lon: Number(ev.latlng.lng.toFixed(6)),
-          highway: hw,
-          snapshot_index: currentSnapIdx
-        }})
+        body: JSON.stringify(body)
       }})
-        .then(r => r.json())
-        .then(res => {{
-          const ok = res.status === "INFERRED";
-          const color = ok ? "#15803d" : "#b91c1c";
-          const legsHtml = (res.contributing_legs || []).map(l =>
-            `&bull; ${{l.corridor_id}} (${{l.distance_m}}m, w=${{l.weight}}, ${{l.observed_delay_ratio}}x)`
-          ).join("<br>");
-          const detail = ok
-            ? `Delay Ratio: <b>${{res.estimated_delay_ratio}}x</b> (${{res.congestion_label}})<br>Nearest Probe: ${{res.nearest_probe_m}} m<br>${{legsHtml}}`
-            : `Abstained cleanly (${{res.highway}}, r=${{res.search_radius_m}}m).`;
+        .then(r => r.json().catch(() => null).then(res => ({{ r, res }})))
+        .then(({{ r, res }}) => {{
+          const verdict = classifySpatialResponse(r.ok, r.status, res);
+          const color = {{ inferred: "#15803d", refusal: "#b45309", failure: "#b91c1c" }}[verdict.kind];
+          let detail;
+          if (verdict.kind === "inferred") {{
+            const legsHtml = (res.contributing_legs || []).map(l =>
+              `&bull; ${{l.corridor_id}} (${{l.distance_m}}m, w=${{l.weight}}, ${{l.observed_delay_ratio}}x)`
+            ).join("<br>");
+            detail = `State: <b>Inferred</b> (estimate from nearby corridor readings, not an observation)<br>` +
+              `Delay Ratio: <b>${{res.estimated_delay_ratio}}x</b> (${{res.congestion_label}})<br>` +
+              `Nearest Probe: ${{res.nearest_probe_m}} m · from ${{source}}<br>${{legsHtml}}`;
+          }} else if (verdict.kind === "refusal") {{
+            detail = `State: <b>Unknown</b> — the API declined to estimate (${{res.highway}}, r=${{res.search_radius_m}}m).<br>` +
+              `${{verdict.detail}}<br><span style="color:#64748b;">Inputs: ${{source}}.</span>`;
+          }} else {{
+            const safe = String(verdict.detail).replace(/[&<>]/g, c => ({{ "&": "&amp;", "<": "&lt;", ">": "&gt;" }}[c]));
+            detail = `This is an error, not a refusal: no estimate was produced.<br>` +
+              `<span style="color:#64748b;">${{safe.slice(0, 300)}}</span>`;
+          }}
           L.popup().setLatLng(ev.latlng).setContent(
-            `<b style="color:${{color}};">API: ${{res.status}}</b><br>${{detail}}`
+            `<b style="color:${{color}};">${{verdict.title}}</b><br>${{detail}}`
           ).openOn(map);
         }})
         .catch(() => {{
           L.popup().setLatLng(ev.latlng).setContent(
-            "<b>API endpoint unreachable</b><br>Serve via <code>uvicorn traffic_sensing.api:app</code> or <code>docker compose up</code> to enable live /predict/spatial queries."
+            "<b style=\\"color:#b91c1c;\\">API endpoint unreachable</b> (an error, not a refusal)<br>Serve via <code>uvicorn traffic_sensing.api:app</code> or <code>docker compose up</code> to enable live /predict/spatial queries."
           ).openOn(map);
         }});
     }});
     renderBaselineNote(snaps.baseline_summary, si);
-    renderSnapshot(Math.max(0, snaps.snapshots.length - 1));
+    let startIdx = Math.max(0, snaps.snapshots.length - 1);
+    if (decisionData && decisionData.decision_snapshot_id in sidIndex) {{
+      startIdx = sidIndex[decisionData.decision_snapshot_id];
+      if (decisionData.default_budget) document.getElementById("replay-budget").value = decisionData.default_budget;
+      if (decisionData.default_policy) document.getElementById("replay-policy").value = decisionData.default_policy;
+    }}
+    renderSnapshot(startIdx);
   }})
   .catch(err => {{ document.getElementById("meta-line").textContent = "Serve over HTTP (`python -m http.server`) to load JSON: " + err; }});
 </script>
@@ -678,6 +871,29 @@ def _load_replay_policy_summary(policy_comparison_path: Path | None) -> dict[str
     }
 
 
+def _validated_scheduling_decision(
+    path: Path | None, config: dict[str, Any], snapshots_list: list[dict[str, Any]],
+) -> dict[str, Any] | None:
+    """Accept an exported decision only if every reading it shows is in this map's data."""
+    if path is None:
+        return None
+    decision = json.loads(Path(path).read_text(encoding="utf-8"))
+    if any(decision.get(key) != config[key] for key in ("corridors_version", "graph_version")):
+        raise ValueError("The scheduling decision was exported for a different corridor configuration or graph")
+    legs_by_sid = {snap["snapshot_id"]: snap["legs"] for snap in snapshots_list}
+    if decision["decision_snapshot_id"] not in legs_by_sid:
+        raise ValueError("The scheduling decision's sweep is not part of this map's data")
+    for by_policy in decision["decisions"].values():
+        for entry in by_policy.values():
+            for lid, reading in [*entry["pre_decision_cache"].items(), *entry["returned_readings"].items()]:
+                shown = legs_by_sid.get(reading["snapshot_id"], {}).get(lid)
+                if shown is None or shown["duration_sec"] != reading["duration_sec"]:
+                    raise ValueError(
+                        f"Scheduling decision reading {reading['snapshot_id']}/{lid} differs from this map's data"
+                    )
+    return decision
+
+
 def export_corridor_map(
     config_path: Path = DEFAULT_CORRIDORS_CONFIG,
     graph_path: Path = DEFAULT_GRAPH,
@@ -688,6 +904,7 @@ def export_corridor_map(
     spatial_radius_m: float | None = None,
     route_audit: Path | None = None,
     policy_comparison: Path | None = None,
+    scheduling_decision: Path | None = None,
 ) -> dict[str, Any]:
     """Export interactive Beirut corridor GeoJSON, unmonitored road context, snapshots JSON, and HTML viewer."""
     config, obs_df, weather_df = load_corridor_dataset(config_path, data_dir, git_ref, route_audit=route_audit)
@@ -793,6 +1010,7 @@ def export_corridor_map(
             }
         )
 
+    decision = _validated_scheduling_decision(scheduling_decision, config, snapshots_list)
     latest_snap = snapshots_list[-1]
     features = []
     for corridor in config["corridors"]:
@@ -838,6 +1056,11 @@ def export_corridor_map(
         ),
         encoding="utf-8",
     )
+    decision_file = output_dir / "scheduling_decision.json"
+    if decision is None:
+        decision_file.unlink(missing_ok=True)
+    else:
+        decision_file.write_text(json.dumps(decision), encoding="utf-8")
 
     has_vendor = VENDOR_DIR.exists() and (VENDOR_DIR / "leaflet.js").exists()
     if has_vendor:
@@ -855,6 +1078,7 @@ def export_corridor_map(
         "spatial_radius_m": effective_radius,
         "baseline_mode": baseline_mode,
         "latest_snapshot": latest_snap["beirut_label"],
+        "scheduling_decision_at": None if decision is None else decision["decision_at_beirut"],
         "output_dir": str(output_dir.resolve()),
     }
 
@@ -870,6 +1094,9 @@ def main() -> None:
     parser.add_argument("--spatial-report", type=Path, default=None)
     parser.add_argument("--spatial-radius-m", type=float, default=None)
     parser.add_argument("--route-audit", type=Path)
+    parser.add_argument("--policy-comparison", type=Path)
+    parser.add_argument("--scheduling-decision", type=Path,
+                        help="Decision JSON from traffic_sensing.scheduling_decision for the same data")
     args = parser.parse_args()
 
     res = export_corridor_map(
@@ -881,6 +1108,8 @@ def main() -> None:
         spatial_report=args.spatial_report,
         spatial_radius_m=args.spatial_radius_m,
         route_audit=args.route_audit,
+        policy_comparison=args.policy_comparison,
+        scheduling_decision=args.scheduling_decision,
     )
     print(json.dumps(res, indent=2))
 

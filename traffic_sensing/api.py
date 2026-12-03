@@ -26,7 +26,7 @@ import pandas as pd
 from pydantic import AwareDatetime, BaseModel, ConfigDict, Field, model_validator
 
 from .corridor_study import (
-    TIER_NAMES, _predict_pos_prob, classify_tier, rank_refresh_corridors, sentinel_block,
+    LOCAL_TZ, TIER_NAMES, _predict_pos_prob, classify_tier, rank_refresh_corridors, sentinel_block,
 )
 from .spatial_inference import (
     API_SPATIAL_ESTIMATOR, API_SPATIAL_RADIUS_M, ARTERIAL_HIGHWAYS,
@@ -51,7 +51,49 @@ DEFAULT_MAP_DIR = Path(
 )
 
 
-class RefreshPredictionRequest(BaseModel):
+CALENDAR_FIELDS = ("hour_beirut", "day_of_week", "is_weekend")
+# Supplied hours may include seconds; the Stage B features use hour + minute / 60.
+CALENDAR_HOUR_TOLERANCE = 1.0 / 60.0
+
+
+def beirut_calendar(at: pd.Timestamp) -> dict[str, Any]:
+    """Calendar features exactly as `compute_single_leg_feature_row` derives them."""
+    local = pd.Timestamp(at).tz_convert(LOCAL_TZ)
+    return {
+        "hour_beirut": local.hour + local.minute / 60.0,
+        "day_of_week": int(local.weekday()),
+        "is_weekend": int(local.weekday() >= 5),
+    }
+
+
+def _calendar_conflicts(item: BaseModel, derived: dict[str, Any]) -> list[dict[str, Any]]:
+    """Explicitly supplied calendar fields that disagree with the derived ones."""
+    conflicts = []
+    for field in CALENDAR_FIELDS:
+        supplied = getattr(item, field, None)
+        if field not in item.model_fields_set or supplied is None:
+            continue
+        if field == "hour_beirut":
+            gap = abs(float(supplied) - derived[field]) % 24.0
+            agrees = min(gap, 24.0 - gap) <= CALENDAR_HOUR_TOLERANCE + 1e-9
+        else:
+            agrees = int(supplied) == derived[field]
+        if not agrees:
+            conflicts.append({"field": field, "supplied": supplied, "derived": round(derived[field], 4)})
+    return conflicts
+
+
+def _calendar_report(calendar: dict[str, Any], source: str, at: pd.Timestamp | None) -> dict[str, Any]:
+    return {
+        "hour_beirut": round(calendar["hour_beirut"], 4),
+        "day_of_week": calendar["day_of_week"],
+        "is_weekend": calendar["is_weekend"],
+        "source": source,
+        "decision_at_beirut": None if at is None else pd.Timestamp(at).tz_convert(LOCAL_TZ).isoformat(),
+    }
+
+
+class LegFeatureInput(BaseModel):
     """Stage B input features. The selected artifact determines which features are used."""
 
     model_config = ConfigDict(allow_inf_nan=False)
@@ -62,9 +104,19 @@ class RefreshPredictionRequest(BaseModel):
     last_speed_kph: float | None = Field(default=None, gt=0, description="Last observed speed (km/h).")
     last_delay_delta: float = Field(default=0.0, description="Recent change in delay ratio.")
     last_tier: int = Field(default=0, ge=0, le=3, description="Congestion tier 0 (Free Flow) to 3 (Severe).")
-    hour_beirut: float = Field(ge=0.0, lt=24.0, description="Beirut local hour in [0, 24).")
-    day_of_week: int = Field(default=0, ge=0, le=6, description="Monday=0 .. Sunday=6.")
-    is_weekend: int = Field(default=0, ge=0, le=1, description="1 for Saturday/Sunday else 0.")
+    hour_beirut: float | None = Field(
+        default=None, ge=0.0, lt=24.0,
+        description="Beirut local hour in [0, 24). Derived from the decision time when one is given; "
+                    "a supplied value must agree with it.",
+    )
+    day_of_week: int | None = Field(
+        default=None, ge=0, le=6,
+        description="Monday=0 .. Sunday=6. Derived from the decision time when one is given.",
+    )
+    is_weekend: int | None = Field(
+        default=None, ge=0, le=1,
+        description="1 for Saturday/Sunday else 0. Derived from the decision time when one is given.",
+    )
     hist_mean_delay_ratio: float | None = Field(default=None, description="Historical mean delay ratio for corridor.")
     hist_p90_delay_ratio: float | None = Field(default=None, description="Historical 90th-percentile delay ratio.")
     hist_change_rate_per_hr: float | None = Field(default=None, description="Historical change rate per hour.")
@@ -76,11 +128,25 @@ class RefreshPredictionRequest(BaseModel):
     threshold: float = Field(default=0.5, ge=0.0, le=1.0, description="Decision threshold for POLL_NOW.")
 
 
-class CorridorScheduleItem(RefreshPredictionRequest):
+class RefreshPredictionRequest(LegFeatureInput):
+    decision_at: AwareDatetime | None = Field(
+        default=None,
+        description="Decision time. When given, hour_beirut/day_of_week/is_weekend are derived from it in "
+                    "Asia/Beirut; otherwise hour_beirut is required and day_of_week defaults to 0 (Monday).",
+    )
+
+    @model_validator(mode="after")
+    def require_calendar_source(self):
+        if self.decision_at is None and self.hour_beirut is None:
+            raise ValueError("hour_beirut is required unless decision_at is given")
+        return self
+
+
+class CorridorScheduleItem(LegFeatureInput):
     corridor_id: str
 
 
-class LegScheduleItem(RefreshPredictionRequest):
+class LegScheduleItem(LegFeatureInput):
     leg_id: str
 
 
@@ -90,7 +156,11 @@ class SchedulePredictionRequest(BaseModel):
     legs: list[LegScheduleItem] | None = Field(
         default=None, description="Canonical scheduler input. Omitted legs are treated as uncached."
     )
-    decision_at: AwareDatetime | None = None
+    decision_at: AwareDatetime | None = Field(
+        default=None,
+        description="Decision time (defaults to the server clock). Every item's hour_beirut/day_of_week/"
+                    "is_weekend is derived from it in Asia/Beirut; supplied values that disagree are rejected.",
+    )
     last_sentinel_at: AwareDatetime | None = None
 
     @model_validator(mode="after")
@@ -187,8 +257,8 @@ class TrafficInferenceService:
             if key in artifact and artifact[key] != self.config[key]:
                 raise ValueError(f"Incompatible {key} in {path}. Regenerate the demo artifacts.")
 
-    def _build_feature_row(self, req: RefreshPredictionRequest) -> dict[str, float]:
-        angle = 2.0 * math.pi * float(req.hour_beirut) / 24.0
+    def _build_feature_row(self, req: LegFeatureInput, calendar: dict[str, Any]) -> dict[str, float]:
+        angle = 2.0 * math.pi * float(calendar["hour_beirut"]) / 24.0
         row = {
             "age_minutes": float(req.age_minutes),
             "last_delay_ratio": float(req.last_delay_ratio),
@@ -197,8 +267,8 @@ class TrafficInferenceService:
             "last_tier": float(req.last_tier),
             "hour_sin": math.sin(angle),
             "hour_cos": math.cos(angle),
-            "day_of_week": float(req.day_of_week),
-            "is_weekend": float(req.is_weekend),
+            "day_of_week": float(calendar["day_of_week"]),
+            "is_weekend": float(calendar["is_weekend"]),
             "hist_mean_delay_ratio": float("nan") if req.hist_mean_delay_ratio is None else float(req.hist_mean_delay_ratio),
             "hist_p90_delay_ratio": float("nan") if req.hist_p90_delay_ratio is None else float(req.hist_p90_delay_ratio),
             "hist_change_rate_per_hr": float("nan") if req.hist_change_rate_per_hr is None else float(req.hist_change_rate_per_hr),
@@ -211,7 +281,19 @@ class TrafficInferenceService:
         return {col: float(row[col]) if row.get(col) is not None else float("nan") for col in self.model_features}
 
     def predict_refresh(self, req: RefreshPredictionRequest) -> dict[str, Any]:
-        frame = pd.DataFrame([self._build_feature_row(req)], columns=self.model_features)
+        at = None if req.decision_at is None else pd.Timestamp(req.decision_at)
+        if at is not None:
+            calendar, source = beirut_calendar(at), "decision_at"
+            message = "calendar fields contradict decision_at (Asia/Beirut)"
+        else:
+            day = 0 if req.day_of_week is None else req.day_of_week
+            calendar = {"hour_beirut": req.hour_beirut, "day_of_week": day, "is_weekend": int(day >= 5)}
+            source = "caller_fields"
+            message = "is_weekend contradicts day_of_week (Monday=0 when omitted); send decision_at instead"
+        conflicts = _calendar_conflicts(req, calendar)
+        if conflicts:
+            raise HTTPException(422, {"message": message, "conflicts": conflicts})
+        frame = pd.DataFrame([self._build_feature_row(req, calendar)], columns=self.model_features)
         prob = float(_predict_pos_prob(self.estimator, frame)[0])
         return {
             "corridor_id": req.corridor_id,
@@ -219,6 +301,7 @@ class TrafficInferenceService:
             "recommended_action": "POLL_NOW" if prob >= req.threshold else "USE_CACHE",
             "threshold": req.threshold,
             "model_candidate": self.model_bundle.get("candidate_id"),
+            "calendar_features": _calendar_report(calendar, source, at),
         }
 
     def predict_schedule(self, req: SchedulePredictionRequest) -> dict[str, Any]:
@@ -238,11 +321,24 @@ class TrafficInferenceService:
             groups = [candidates[cid] for cid in ids]
         if len(set(ids)) != len(ids):
             raise HTTPException(422, "duplicate scheduling IDs")
-        frame = pd.DataFrame([self._build_feature_row(item) for item in items], columns=self.model_features)
+        decision = pd.Timestamp(req.decision_at) if req.decision_at else pd.Timestamp.now(tz="UTC")
+        calendar = beirut_calendar(decision)
+        source = "decision_at" if req.decision_at else "server_clock"
+        conflicts = [
+            {"index": i, **conflict}
+            for i, item in enumerate(items) for conflict in _calendar_conflicts(item, calendar)
+        ]
+        if conflicts:
+            raise HTTPException(422, {
+                "message": f"calendar fields contradict the decision time ({source}, Asia/Beirut); "
+                           "omit them or send a matching decision_at",
+                "decision_at": decision.isoformat(),
+                "conflicts": conflicts,
+            })
+        frame = pd.DataFrame([self._build_feature_row(item, calendar) for item in items], columns=self.model_features)
         probs = _predict_pos_prob(self.estimator, frame) if items else []
         leg_probs = {lid: float(prob) for group, prob in zip(groups, probs) for lid in group}
         ages = {lid: item.age_minutes for group, item in zip(groups, items) for lid in group}
-        decision = pd.Timestamp(req.decision_at) if req.decision_at else pd.Timestamp.now(tz="UTC")
         due = req.last_sentinel_at is None or sentinel_block(pd.Timestamp(req.last_sentinel_at)) != sentinel_block(decision)
         order, scores, sentinel = rank_refresh_corridors(
             candidates, self.leg_lengths, leg_probs, ages, req.budget_calls, due,
@@ -266,6 +362,7 @@ class TrafficInferenceService:
             "model_candidate": self.model_bundle.get("candidate_id"),
             "input_mode": "leg_features" if req.legs is not None else "corridor_summary",
             "decision_at": decision.isoformat(),
+            "calendar_features": _calendar_report(calendar, source, decision),
             "sentinel_selected": sentinel,
             "last_sentinel_at_if_dispatched": decision.isoformat() if sentinel else req.last_sentinel_at,
             "selected_to_poll": scored[:req.budget_calls],

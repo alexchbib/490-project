@@ -20,6 +20,8 @@ COPY config/beirut_corridors.json ./config/beirut_corridors.json
 COPY config/spatial_benchmark_folds.json ./config/spatial_benchmark_folds.json
 COPY output/beirut_graph.graphml ./output/beirut_graph.graphml
 COPY map_viewer/dist/vendor/ ./map_viewer/dist/vendor/
+# Published Stage B aggregates: the reference the archived scheduling decision must reproduce.
+COPY results/stage_b/policy_comparison.csv ./results/stage_b/policy_comparison.csv
 
 EXPOSE 8000
 

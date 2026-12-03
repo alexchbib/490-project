@@ -14,4 +14,7 @@ output/*
 cache/
 presentation_kit/
 presentation_kit.zip
-results/
+results/*
+!results/stage_b
+results/stage_b/*
+!results/stage_b/policy_comparison.csv

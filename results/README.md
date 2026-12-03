@@ -4,7 +4,7 @@ The [technical audit and reproduction record](../docs/SUBMISSION_REVIEW.md) docu
 
 The December 2, 2026 freeze is Git commit `1003d900a5d03f786a4ff360489bf00a7ea14a2e` on `origin/data-collection`. The matching corridor configuration is `beirut-corridors-v1-dbc5b29f58d6` (`61` directed corridors, `433` legs, `508.05` planned km). The OpenStreetMap road graph fingerprint is `road-graph-d1cc397e0fd2d66355636eef9ff1abcc9506de92425c70382da7b04f3af53cdf` (`27,695` directed edges across `3,485.11` directed km, including `511.95` km of arterial classes and links). Evaluation ran on Python `3.13` using the pinned dependency versions in [requirements-demo.txt](../requirements-demo.txt).
 
-The CSV, JSON, Markdown, and PNG files under `results/` hold aggregate experimental evidence only. Raw provider exports, per-leg audit rows, rendered snapshot feeds, and `.joblib` binaries are generated locally under `outputs/` (outside Git) from an authorized copy of the pinned archive. Reproducing the benchmarks locally makes zero live Mapbox requests.
+The CSV, JSON, Markdown, and PNG files under `results/` hold aggregate experimental evidence only. Raw provider exports, per-leg audit rows and intermediate files are generated locally under `outputs/` (outside Git) from an authorized copy of the pinned archive. The one exception is the final Stage B model, committed on purpose in `models/selected_model.joblib` (sha256 in `models/selected_model.json`), with the served map and sweep picker built from it in `serving/`. Reproducing the benchmarks locally makes zero live Mapbox requests.
 
 | Stage | Experiment settings and verified evidence |
 |---|---|
@@ -43,7 +43,7 @@ sh scripts/run_demo.sh
 
 | Independent check | Verified result on `1003d900` |
 |---|---|
-| Stage B model selection | `hist_gbdt__history` (`13` features) achieves Val Brier `0.13218` (PR-AUC `0.7942`) and Test Brier `0.13918` (PR-AUC `0.8468`, Test log loss `0.43497`) vs. `constant_prior` Test Brier `0.24136` (PR-AUC `0.4010`). `hist_gbdt__weather` (`0.13217`) is rejected by the `val_daily_se = 0.00573` parsimony gate. |
+| Stage B model selection | `hist_gbdt__history` (`13` features) achieves Val Brier `0.13218` (PR-AUC `0.7942`) and Test Brier `0.13918` (PR-AUC `0.8468`, Test log loss `0.43497`) vs. `constant_prior` Test Brier `0.24136` (PR-AUC `0.4010`). `hist_gbdt__weather` (`0.13217`, 17 features) is not selected: the parsimony rule keeps the simplest candidate within `max(0.002, 0.00623)` of the best validation Brier, where `0.00623` is the daily standard error of the best candidate (`hist_gbdt__weather` itself); `0.00573` is the selected model's own daily standard error. |
 | Stage B `35%` replay (`1,110` of `3,172` calls; `555/day`, `16.7%` of `100k` free tier) | `optimized_ml` achieves `20.98%` outdated, `13.09 s` ETA MAE, `31.1 min` mean detection delay, and `55.03%` detection within `60 min` vs. `optimized_fixed` (`21.45%` / `13.96 s` / `34.0 min` / `54.94%`), `peak_hour` (`31.80%` / `18.96 s`), and `historical_change` (`27.08%` / `19.41 s`). |
 | Stage C zero-shot LSO (`84,787` obs) | `spatial_gbdt` achieves `0.4533` delay-ratio MAE (`R^2 = 0.4679`, `5.27 km/h` MAE, `96.6%` tier `+-1`, `0.922` congested F1) vs. `graph_idw` (`0.5406`, `6.22 km/h`) and `citywide_mean` (`0.6089`, `6.95 km/h`). |
 | Stage C virtual sensors (`71,771` future obs) | `calibrated_virtual_sensor_ridge` reaches `R^2 = 0.8584` (`0.2138` ratio MAE, `2.60 km/h` speed MAE, `99.65%` `+-1`, `0.953` F1) vs. `calibrated_time_only` (`R^2 = 0.6903`, `3.72 km/h`) after `7`-day spine retirement. |

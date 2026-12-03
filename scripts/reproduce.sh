@@ -14,13 +14,23 @@ data_ref=1003d900a5d03f786a4ff360489bf00a7ea14a2e
 archive_root=outputs/demo_reference
 archive_path=data/beirut_corridors_live
 
-if ! git cat-file -e "$data_ref:$archive_path" 2>/dev/null; then
-    git fetch origin data-collection
-fi
-if ! git cat-file -e "$data_ref:$archive_path" 2>/dev/null; then
-    echo "The pinned archive is unavailable. Use an authorized copy with prepare_demo --data-dir." >&2
+archive_unavailable() {
+    cat >&2 <<EOF
+The pinned collection archive is unavailable (branch data-collection, commit $data_ref).
+It is read from this repository's git history, so this script needs a git clone (not a ZIP download)
+with read access to the private repository, e.g. as a collaborator.
+Without that access, ask the team for an authorized copy of the archive folder and run:
+  docker compose run --rm beirut-traffic-api python -m traffic_sensing.prepare_demo \\
+      --data-dir outputs/<archive folder> --output outputs/regenerated
+EOF
     exit 1
+}
+
+if ! git cat-file -e "$data_ref:$archive_path" 2>/dev/null; then
+    # Do not let set -e stop on a failed fetch: explain what is missing instead.
+    git fetch origin data-collection || echo "git fetch of data-collection failed (see the message above)." >&2
 fi
+git cat-file -e "$data_ref:$archive_path" 2>/dev/null || archive_unavailable
 
 mkdir -p "$archive_root"
 archive_file=$(mktemp)

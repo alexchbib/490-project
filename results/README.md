@@ -4,7 +4,7 @@ The [technical audit and reproduction record](../docs/SUBMISSION_REVIEW.md) docu
 
 The December 2, 2026 freeze is Git commit `1003d900a5d03f786a4ff360489bf00a7ea14a2e` on `origin/data-collection`. The matching corridor configuration is `beirut-corridors-v1-dbc5b29f58d6` (`61` directed corridors, `433` legs, `508.05` planned km). The OpenStreetMap road graph fingerprint is `road-graph-d1cc397e0fd2d66355636eef9ff1abcc9506de92425c70382da7b04f3af53cdf` (`27,695` directed edges across `3,485.11` directed km, including `511.95` km of arterial classes and links). Evaluation ran on Python `3.13` using the pinned dependency versions in [requirements-demo.txt](../requirements-demo.txt).
 
-The CSV, JSON, Markdown, and PNG files under `results/` hold aggregate experimental evidence only. Raw provider exports, per-leg audit rows and intermediate files are generated locally under `outputs/` (outside Git) from an authorized copy of the pinned archive. The one exception is the final Stage B model, committed on purpose in `models/selected_model.joblib` (sha256 in `models/selected_model.json`), with the served map and sweep picker built from it in `serving/`. Reproducing the benchmarks locally makes zero live Mapbox requests.
+The CSV, JSON, Markdown, and PNG files under `results/` hold aggregate experimental evidence only. Raw provider exports, per-leg audit rows and intermediate files are generated locally under `outputs/` (outside Git) from the pinned archive on the `data-collection` branch. The one exception is the final Stage B model, committed on purpose in `models/selected_model.joblib` (sha256 in `models/selected_model.json`), with the served map and sweep picker built from it in `serving/`. Reproducing the benchmarks locally makes zero live Mapbox requests.
 
 | Stage | Experiment settings and verified evidence |
 |---|---|
@@ -33,7 +33,7 @@ python -m traffic_sensing.combined_study --route-audit outputs/demo_audit/routes
 python -m traffic_sensing.combined_study --route-audit outputs/demo_audit/routes.csv --output outputs/combined/joint --joint
 ```
 
-If using an authorized offline archive directory containing `observations.csv`, `weather.csv`, `runs.jsonl`, and `raw/`, pass `--data-dir /path/to/archive`. For the containerized end-to-end runtime serving FastAPI (`/docs`, `/predict/*`) and the interactive map UI (`/map/`), run:
+If using an offline copy of the archive directory containing `observations.csv`, `weather.csv`, `runs.jsonl`, and `raw/`, pass `--data-dir /path/to/archive`. For the containerized end-to-end runtime serving FastAPI (`/docs`, `/predict/*`) and the interactive map UI (`/map/`), run:
 
 ```sh
 sh scripts/run_demo.sh

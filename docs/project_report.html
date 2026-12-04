@@ -553,9 +553,10 @@
     personal data.</p>
   <p><strong>Data licensing.</strong> Provider terms: Mapbox's standard Product Terms (§1.9, §2.10.1, §1.10) don't
     permit automated querying, storing or redistributing Directions results. This was a non-commercial research
-    prototype; automated collection has been stopped, raw provider data is not redistributed, and a production
-    deployment would require a licensed data agreement or the operator's own GPS data. The collection workflow is
-    disabled.</p>
+    prototype; automated collection has been stopped, and a production deployment would require a licensed data
+    agreement or the operator's own GPS data. The raw archive (<code>data-collection</code> branch) and the derived
+    files in <code>serving/</code> are published only so course reviewers can verify and reproduce the results; they
+    are not licensed for reuse. The collection workflow is disabled.</p>
 
   <h2>7. Recommendation</h2>
   <p>If the quota covers polling every corridor (as Mapbox's free tier does today at 47.6%), poll everything. When the

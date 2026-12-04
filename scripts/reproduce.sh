@@ -2,7 +2,7 @@
 # Reproduction route (criterion #13): rebuild the serving artifacts from the pinned collection archive
 # (map, archived decision, held-out sweep picker) with the shipped model, inside the same Docker image,
 # and compare them with serving/. No retraining
-# and zero provider requests. Needs read access to the repository's data-collection branch.
+# and zero provider requests. Needs a git clone that includes the public data-collection branch.
 # serving/ was built in this Docker image (the reference platform). A native Windows run can differ in
 # unmonitored_roads.geojson only: 2 of 14,504 roads list a different one of two tied reference legs,
 # because math libraries round the bearing weight differently in the last bit.
@@ -18,8 +18,8 @@ archive_unavailable() {
     cat >&2 <<EOF
 The pinned collection archive is unavailable (branch data-collection, commit $data_ref).
 It is read from this repository's git history, so this script needs a git clone (not a ZIP download)
-with read access to the private repository, e.g. as a collaborator.
-Without that access, ask the team for an authorized copy of the archive folder and run:
+that includes the public data-collection branch (a plain clone does; check your network if the fetch failed).
+Alternatively, with a copy of the archive folder, run:
   docker compose run --rm beirut-traffic-api python -m traffic_sensing.prepare_demo \\
       --data-dir outputs/<archive folder> --output outputs/regenerated
 EOF

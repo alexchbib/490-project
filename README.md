@@ -1,9 +1,43 @@
 # Budget-Constrained Traffic Monitoring for Greater Beirut (EECE 490, Path A)
 
-**For a traffic-monitoring operator (for example a delivery-fleet dispatcher) who must watch Greater Beirut's main roads through a paid or capped routing API: the app decides which of 61 road corridors to re-query each cycle within a fixed call budget, shows what the rest of the network looks like from cached readings, and refuses to guess where it has no evidence.**
-
 Authors: Alex Chbib · Sarmad Osman · Raymond Masri · Ricardo Ghossoub (EECE 490 Capstone, American University of Beirut).
-Data: the December 2, 2026 freeze of our own collection (`data-collection` branch, commit `1003d900`): 215 sweeps over 9 days (Nov 24 – Dec 2), 93,095 road-segment readings.
+
+## In plain words
+
+**The problem.** Live traffic data costs money. A routing service such as Mapbox answers "how long does this road take right now?", but each question is one paid or quota-limited call. Checking every main road in Greater Beirut many times a day uses up a monthly quota quickly.
+
+**Who it is for.** A traffic-monitoring operator, for example a delivery-fleet dispatcher, who watches Beirut's main roads and must stay inside a fixed monthly call budget.
+
+**What the app does.** We split the main roads into 61 fixed routes ("corridors"). Every cycle the app:
+
+1. **chooses** which corridors to check again, within the budget;
+2. **shows** the rest from their last saved reading, with its age;
+3. **estimates** nearby roads that are never checked, but only where it has enough fresh evidence. Elsewhere it says "Unknown" instead of guessing.
+
+**Main result.** With 35% of the calls (555 a day, **65% fewer** than checking every corridor every time), the map stays within both quality targets: at most 25% of road length out of date and at most 15 s average error in trip time. Our ML scheduler (20.98% out of date, 13.09 s error) and a simple fixed rotation (21.45%, 13.96 s) both meet the targets at this budget. ML's trip-time error is lower, but on out-of-date share the two are statistically tied. ML is clearly better at tight (10–20%) and generous (75%) budgets.
+
+**How to start.** With Docker installed, run `sh scripts/run_demo.sh` and open <http://127.0.0.1:8000/map/>. Details are in the [Reviewer quickstart](#reviewer-quickstart-10-minutes). The [technical report (PDF)](docs/project_report.pdf) gives the full method in 5 pages.
+
+**Data.** The December 2, 2026 freeze of our own collection (`data-collection` branch, commit `1003d900`): 215 sweeps over 9 days (Nov 24 – Dec 2), 93,095 road-segment readings.
+
+### Key terms (defined once)
+
+| Term | Meaning |
+|---|---|
+| **Corridor** | One of the 61 fixed routes along Beirut's main roads. Checking a corridor costs one routing call. |
+| **Leg / road segment** | A piece of a corridor between two checkpoints (433 in total). Results are measured per leg. |
+| **Sweep** | One collection cycle: 26 a day at fixed times. Checking all 61 corridors in a sweep is "full polling". |
+| **Budget** | The share of full polling we may spend. 35% means 555 of 1,586 possible calls a day. |
+| **Polled / deferred (cached)** | Polled corridors are checked this sweep. Deferred corridors show their last saved reading. |
+| **Outdated rate** | The share of road length, weighted over time, whose shown reading differs materially from the true current value. A road with no reading counts as outdated. Lower is better. |
+| **ETA MAE** | Mean absolute error of the shown trip time per leg, in seconds. Lower is better. |
+| **Fixed rotation** (`optimized_fixed`) | The baseline: a fixed cycle through all corridors, in coverage order (the corridor adding the most new road length first), with no model. |
+| **ML scheduler** (`optimized_ml`) | Our model: it predicts which saved readings have probably changed and checks those corridors first. |
+| **Delay ratio** | Travel time divided by an uncongested reference time (Stage B: the leg's median overnight reading; Stage C: the OpenStreetMap free-flow time). 1.0 means no delay. |
+| **Held-out test** | Dec 1–2 (52 sweeps). These days were never used for training or model choice. |
+| **95% CI** | 95% confidence interval from a paired bootstrap. If it excludes zero, the difference is unlikely to be chance. |
+| **pp** | Percentage points. |
+| **Inferred / Unknown** | Inferred: an estimate for a road that is never checked directly. Unknown: the app declines to estimate. |
 
 ---
 
@@ -19,6 +53,8 @@ sh scripts/run_demo.sh        # same as: docker compose up --build
 
 Open <http://127.0.0.1:8000/map/> (operator map), <http://127.0.0.1:8000/docs> (API) and <http://127.0.0.1:8000/health> (model checksum check: `model_manifest.status` should be `matches_manifest`).
 The image serves the committed final model (`models/`) and a ready-built map (`serving/`). It downloads no data, does not retrain, and makes **zero** Mapbox/Google/Apify requests.
+
+**Troubleshooting:** Container name already in use → `docker rm -f beirut-traffic-api`, then run the command again.
 
 ### 2. Representative case: one scheduling decision, with its baseline
 
@@ -42,44 +78,10 @@ In the map's right panel, scroll to **Held-out Sweep Picker**, pick a date and t
 
 ---
 
-## Reproduce the main results (criterion #13)
-
-```sh
-sh scripts/reproduce.sh
-```
-
-This fetches the pinned collection archive, then inside the same Docker image reruns the route audit, replays the archived Stage B decision and all 52 held-out sweeps with `models/selected_model.joblib`, rebuilds the map, and compares every served file with `serving/` (`outputs/regenerated/serving_comparison.json`, nonzero exit on any difference). From a fresh clone all **6 of 6 files are identical** (about 5 minutes). The replay only keeps a policy's decision if it reproduces every column of its row in `results/stage_b/policy_comparison.csv`, and the per-sweep results must add up exactly to those aggregates, so the tolerance on this route is **zero**.
-
-- **Access:** the raw archive lives on this private repository's `data-collection` branch, so you need read access (for example as a collaborator) and a git clone, not a ZIP. A plain clone downloads every branch, about 306 MB. Without access the script stops with an explanation; with an authorized copy of the archive folder, use `python -m traffic_sensing.prepare_demo --data-dir <folder> --output outputs/regenerated` instead.
-- **Reference platform:** Docker (Linux). A native Windows run can differ in `unmonitored_roads.geojson` only: 2 of 14,504 roads list the other of two tied reference legs, because math libraries round a bearing weight differently in the last bit.
-- **Retraining is optional** (`sh scripts/reproduce.sh --retrain`). It writes a new Stage B study and Stage C evaluation under `outputs/regenerated/retrain/` and never replaces the served model. It is not bit-identical across machines: a local retrain gave 21.04% outdated and 13.34 s ETA MAE at 35% (published: 20.98%, 13.09 s), with the same conclusions.
-- Native Python route (Python 3.13.7, `pip install -r requirements-demo.txt`): `python -m traffic_sensing.prepare_demo --git-ref 1003d900a5d03f786a4ff360489bf00a7ea14a2e --output outputs/regenerated`, then `uvicorn traffic_sensing.api:app --host 127.0.0.1 --port 8000`. The Stage A benchmark and the coupled cache study have their own commands in [results/README.md](results/README.md).
-
-## Final model
-
-`models/selected_model.joblib` is `hist_gbdt__history` (scikit-learn `HistGradientBoostingClassifier`, 13 features), trained once by the team on the Dec 2 freeze (data `1003d900`; train before 2026-11-28 22:00 UTC, test from 2026-11-30 22:00 UTC) with Python 3.13.7, scikit-learn 1.9.1, numpy 2.5.4, pandas 3.1.1, scipy 1.16.2 and joblib 1.6.0. SHA-256 `eb68b3fe8d6226940f4432e74d3bd5480bb97c6f2c8838c38abc4abe20ee8617`; metadata in `models/selected_model.json`. It is committed (288 KB), copied into the Docker image, checked by `/health` and by `tests/test_final_model.py`. The API refuses to start if the model's corridor or road-graph version does not match the served configuration.
-
-## Repository structure
-
-| Path | Contents |
-|---|---|
-| `traffic_sensing/` | All code. Data: `corridor_collector.py` (collection), `corridor_audit.py` (route-geometry audit), `road_graph.py`. Models and evaluation: `spatial_coverage_benchmark.py` (Stage A), `corridor_study.py` (Stage B), `spatial_inference.py` (Stage C), `combined_study.py`, `sweep_picker.py`. Serving: `api.py` (FastAPI), `corridor_map_export.py` (map), `scheduling_decision.py`, `prepare_demo.py`. Several other modules are earlier experiment paths, see [docs/LEGACY_WORKFLOWS.md](docs/LEGACY_WORKFLOWS.md). |
-| `config/` | Pinned corridor definitions (61 corridors, 433 legs) and cross-validation folds, versioned by hash. |
-| `output/` | OpenStreetMap road graph of Greater Beirut (`beirut_graph.graphml`) and its exports. |
-| `models/` | The final Stage B model and its manifest. |
-| `serving/` | Ready-built map (`beirut_corridor_map/`) and the sweep picker file served by the API. |
-| `results/` | Aggregate evidence per stage (CSV, JSON, Markdown, plots); index in [results/README.md](results/README.md). |
-| `docs/` | [HARD_CASES.md](docs/HARD_CASES.md), [SWEEP_PICKER.md](docs/SWEEP_PICKER.md), [SUBMISSION_REVIEW.md](docs/SUBMISSION_REVIEW.md), the technical report, and historical planning notes ([docs/README.md](docs/README.md) is the index). |
-| `scripts/` | `run_demo.sh` (start), `reproduce.sh` (reproduction), `generate_hard_cases.py`. |
-| `tests/`, `map_viewer/tests/` | 316 Python tests (`python -m unittest discover -s tests`) and 20 map-viewer tests (`node --test map_viewer/tests/*.test.mjs`). |
-| `.github/workflows/` | The collection workflow. Raw data lives only on the `data-collection` branch. |
-
----
-
 ## How the system works
 
 1. **Road graph:** a directed OpenStreetMap graph of Greater Beirut (Khalde to Dbayeh): 11,476 nodes, 27,695 directed edges, 3,485.11 km, of which 511.95 km are major roads (motorway, trunk, primary, secondary and their links).
-2. **Collection:** cron-job.org triggers [the workflow](.github/workflows/collect_beirut_corridors.yml) 26 times a day (Beirut time): every 30 min 06:37–10:07 and 15:07–19:37, hourly in between, then 20:37, 22:07, 00:07 and 03:07. Each run makes one Mapbox Directions request per corridor (61) and records Open-Meteo weather.
+2. **Collection (from Nov 24; now stopped):** cron-job.org triggered [the workflow](.github/workflows/collect_beirut_corridors.yml) 26 times a day (Beirut time): every 30 min 06:37–10:07 and 15:07–19:37, hourly in between, then 20:37, 22:07, 00:07 and 03:07. Each run made one Mapbox Directions request per corridor (61) and recorded Open-Meteo weather.
 3. **Route audit:** every returned route is checked against its corridor (25 m tolerance, checkpoint order, direction). Of 93,095 readings, 84,787 (91.08%) are usable, 5,970 (6.41%) diverted and 2,338 (2.51%) uncertain; the 8,308 rejected readings are excluded from training and inference and shown as Unknown.
 4. **Stage A (where to query):** weighted greedy corridor packing; the 61 deployed corridors cover 407.29 unique directed km, including 65.6% of the 511.95 km of major roads.
 5. **Stage B (when to refresh):** the ML scheduler chooses which corridors to re-query each sweep within the budget.
@@ -195,13 +197,68 @@ The constraint is Mapbox's free tier of 100,000 Directions requests a month.
 
 **Personal data:** none. The archive holds route travel times for fixed public corridors and city-level weather; there are no vehicles, drivers, devices or user accounts. The collector redacts API tokens from what it stores, and a scan of the full git history (all branches, Dec 3) found no keys or tokens.
 
+## Limitations and known issues
+
+- **Provider terms:** Mapbox's standard Product Terms (§1.9, §2.10.1, §1.10) don't permit automated querying, storing or redistributing Directions results. This was a non-commercial research prototype; automated collection has been stopped, raw provider data is not redistributed, and a production deployment would require a licensed data agreement or the operator's own GPS data.
+- **Collection is disabled.** The collection workflow ([collect_beirut_corridors.yml](.github/workflows/collect_beirut_corridors.yml)) is disabled, so no further Mapbox requests are made. The raw archive stays on this private repository's `data-collection` branch, for the team and course reviewers to reproduce the results. The demo map files in `serving/` contain per-leg travel times derived from it.
+- **Offline replay, not live operation.** All Stage B results replay the archived sweeps; the scheduler has never steered live collection (see [How the app can be expanded](#how-the-app-can-be-expanded-and-improved)).
+- **Known map issues:** inferred and cached roads both use dashed lines. Inferred road colours use the OpenStreetMap free-flow baseline, which is not comparable with the overnight baseline of monitored roads, so at night monitored roads can be green while nearby inferred roads show yellow or orange. Thin lines need precise clicks.
+- Evaluation limits (two held-out days, no rain in training, one provider) are listed under [Failure analysis](#failure-analysis-criterion-7) and [Responsible ML](#responsible-ml-criterion-9).
+
+## How the app can be expanded and improved
+
+1. **Plug the better Stage C model into the API.** `/predict/spatial` uses the simple midpoint estimator (7.22 km/h error); offline, `spatial_gbdt` reaches 5.27 km/h (and 7.60 vs 8.75 km/h on 622 common coupled cases). Serving `spatial_gbdt` behind the same abstention rules is the main Stage C step.
+2. **Live operation, in three steps.** This requires a licensed data agreement or the operator's own GPS data (see [Limitations](#limitations-and-known-issues)).
+   - *Latest snapshot:* a map view fed directly by the collector, instead of the archived decision.
+   - *Shadow mode:* the scheduler decides each sweep alongside full collection, and its choices are scored against the full data. This costs no extra calls.
+   - *Adaptive collection:* the collector calls `/predict/schedule` each run and polls only the corridors it chooses.
+3. **Quality monitoring and retraining.** Run periodic full sweeps or random spot checks of skipped corridors to measure the real outdated rate. Retrain when quality drops below the targets.
+4. **Wider evaluation.** Test on days after Dec 2 and on rainy periods (the model has never trained on rain). Validate travel times against GPS drives.
+5. **Virtual sensors in the product.** The calibrated virtual sensor estimated retired corridors at 2.60 km/h error after 7 days without polling. The app could retire some corridors and keep estimating them, saving calls.
+6. **Custom priorities.** Rerun Stage A on a company's own routes and weights, for example its delivery areas. Add adapters for other routing providers or the operator's own GPS feed.
+7. **Map interface.** Use a distinct style for inferred roads versus cached roads. Put inferred and monitored colours on comparable baselines. Widen click targets on thin lines. Simplify the panel text.
+
+---
+
+## Reproduce the main results (criterion #13)
+
+```sh
+sh scripts/reproduce.sh
+```
+
+This fetches the pinned collection archive, then inside the same Docker image reruns the route audit, replays the archived Stage B decision and all 52 held-out sweeps with `models/selected_model.joblib`, rebuilds the map, and compares every served file with `serving/` (`outputs/regenerated/serving_comparison.json`, nonzero exit on any difference). From a fresh clone all **6 of 6 files are identical** (about 5 minutes). The replay only keeps a policy's decision if it reproduces every column of its row in `results/stage_b/policy_comparison.csv`, and the per-sweep results must add up exactly to those aggregates, so the tolerance on this route is **zero**.
+
+- **Access:** the raw archive lives on this private repository's `data-collection` branch, so you need read access (for example as a collaborator) and a git clone, not a ZIP. A plain clone downloads every branch, about 306 MB. Without access the script stops with an explanation; with an authorized copy of the archive folder, use `python -m traffic_sensing.prepare_demo --data-dir <folder> --output outputs/regenerated` instead.
+- **Reference platform:** Docker (Linux). A native Windows run can differ in `unmonitored_roads.geojson` only: 2 of 14,504 roads list the other of two tied reference legs, because math libraries round a bearing weight differently in the last bit.
+- **Retraining is optional** (`sh scripts/reproduce.sh --retrain`). It writes a new Stage B study and Stage C evaluation under `outputs/regenerated/retrain/` and never replaces the served model. It is not bit-identical across machines: a local retrain gave 21.04% outdated and 13.34 s ETA MAE at 35% (published: 20.98%, 13.09 s), with the same conclusions.
+- Native Python route (Python 3.13.7, `pip install -r requirements-demo.txt`): `python -m traffic_sensing.prepare_demo --git-ref 1003d900a5d03f786a4ff360489bf00a7ea14a2e --output outputs/regenerated`, then `uvicorn traffic_sensing.api:app --host 127.0.0.1 --port 8000`. The Stage A benchmark and the coupled cache study have their own commands in [results/README.md](results/README.md).
+
+## Final model
+
+`models/selected_model.joblib` is `hist_gbdt__history` (scikit-learn `HistGradientBoostingClassifier`, 13 features), trained once by the team on the Dec 2 freeze (data `1003d900`; train before 2026-11-28 22:00 UTC, test from 2026-11-30 22:00 UTC) with Python 3.13.7, scikit-learn 1.9.1, numpy 2.5.4, pandas 3.1.1, scipy 1.16.2 and joblib 1.6.0. SHA-256 `eb68b3fe8d6226940f4432e74d3bd5480bb97c6f2c8838c38abc4abe20ee8617`; metadata in `models/selected_model.json`. It is committed (288 KB), copied into the Docker image, checked by `/health` and by `tests/test_final_model.py`. The API refuses to start if the model's corridor or road-graph version does not match the served configuration.
+
+## Repository structure
+
+| Path | Contents |
+|---|---|
+| `traffic_sensing/` | All code. Data: `corridor_collector.py` (collection), `corridor_audit.py` (route-geometry audit), `road_graph.py`. Models and evaluation: `spatial_coverage_benchmark.py` (Stage A), `corridor_study.py` (Stage B), `spatial_inference.py` (Stage C), `combined_study.py`, `sweep_picker.py`. Serving: `api.py` (FastAPI), `corridor_map_export.py` (map), `scheduling_decision.py`, `prepare_demo.py`. Several other modules are earlier experiment paths, see [docs/LEGACY_WORKFLOWS.md](docs/LEGACY_WORKFLOWS.md). |
+| `config/` | Pinned corridor definitions (61 corridors, 433 legs) and cross-validation folds, versioned by hash. |
+| `output/` | OpenStreetMap road graph of Greater Beirut (`beirut_graph.graphml`) and its exports. |
+| `models/` | The final Stage B model and its manifest. |
+| `serving/` | Ready-built map (`beirut_corridor_map/`) and the sweep picker file served by the API. |
+| `results/` | Aggregate evidence per stage (CSV, JSON, Markdown, plots); index in [results/README.md](results/README.md). |
+| `docs/` | The [technical report](docs/project_report.pdf), [HARD_CASES.md](docs/HARD_CASES.md), [SWEEP_PICKER.md](docs/SWEEP_PICKER.md), [SUBMISSION_REVIEW.md](docs/SUBMISSION_REVIEW.md), and historical planning notes ([docs/README.md](docs/README.md) is the index). |
+| `scripts/` | `run_demo.sh` (start), `reproduce.sh` (reproduction), `generate_hard_cases.py`. |
+| `tests/`, `map_viewer/tests/` | 316 Python tests (`python -m unittest discover -s tests`) and 20 map-viewer tests (`node --test map_viewer/tests/*.test.mjs`). |
+| `.github/workflows/` | The collection workflow (now disabled). Raw data lives only on the `data-collection` branch. |
+
 ---
 
 ## Path A criteria map
 
 | # | Criterion | Where to look |
 |---|---|---|
-| 1 | User and problem | Top of this README; [technical report](docs/project_report.pdf), section 1 |
+| 1 | User and problem | [In plain words](#in-plain-words); [technical report](docs/project_report.pdf), section 1 |
 | 2 | Definition of success | Quality target ≤ 25% outdated and ≤ 15 s ETA MAE with the fewest calls, inside the Mapbox quota ([Stage B](#stage-b-when-to-refresh-ml-vs-fixed-rotation), [API budget](#api-budget-and-the-90000-call-guard-criterion-8)) |
 | 3 | Current alternative | Fixed rotation and four other rule-based policies, plus polling everything ([policy comparison](results/stage_b/policy_comparison.csv)) |
 | 4 | ML design decision | Change-probability model × corridor length with a sentinel; model and feature comparison with the parsimony rule ([model comparison](results/stage_b/model_comparison.csv)); Stage C model ladder |
@@ -209,10 +266,10 @@ The constraint is Mapbox's free tier of 100,000 Directions requests a month.
 | 6 | Measured user outcome | Stage B tables with paired bootstrap CIs; calls saved per budget |
 | 7 | Failure analysis | [Failure analysis](#failure-analysis-criterion-7) |
 | 8 | Approved constraint | [API budget and the 90,000-call guard](#api-budget-and-the-90000-call-guard-criterion-8) |
-| 9 | Responsible ML | [Responsible ML](#responsible-ml-criterion-9) |
+| 9 | Responsible ML | [Responsible ML](#responsible-ml-criterion-9), [Limitations](#limitations-and-known-issues) |
 | 10 | Working application | [Reviewer quickstart](#reviewer-quickstart-10-minutes): `sh scripts/run_demo.sh`, `/map/`, `/docs` |
 | 11 | End-to-end reliability | [docs/HARD_CASES.md](docs/HARD_CASES.md), API refusals, `/health` checksum, 316 + 20 tests |
-| 12 | Recommendation and depth | [Recommendation](#recommendation-criterion-12) |
+| 12 | Recommendation and depth | [Recommendation](#recommendation-criterion-12), [How the app can be expanded](#how-the-app-can-be-expanded-and-improved) |
 | 13 | Independent reproduction | [`scripts/reproduce.sh`](#reproduce-the-main-results-criterion-13): 6/6 files identical, zero tolerance |
 
 ## Team contributions
@@ -221,5 +278,11 @@ The constraint is Mapbox's free tier of 100,000 Directions requests a month.
 - **Sarmad Osman:** corridor QA, the route-geometry audit, temporal replay infrastructure, evaluation bug fixes, experiment coordination, and the API hard-case evidence report (`docs/HARD_CASES.md`, `scripts/generate_hard_cases.py`).
 - **Raymond Masri:** the Stage A coverage benchmark and waypoint ablations, the map viewer and its tests; in the final week, the archived scheduling decision with API–replay parity, the shipped final model with checksum checks, the one-command start and `scripts/reproduce.sh`, the 90,000-call guard, and the held-out sweep picker with paired bootstrap confidence intervals.
 - **Ricardo Ghossoub:** product framing and the operator workflow, presentation structure, comparative review, demo integration and walkthrough validation.
+
+## Attribution
+
+- **Road graph:** © OpenStreetMap contributors, available under the Open Database License (ODbL); see <https://www.openstreetmap.org/copyright>.
+- **Traffic data:** travel times from the Mapbox Directions API (© Mapbox), collected for this non-commercial research prototype.
+- **Weather:** Open-Meteo (<https://open-meteo.com>).
 
 [Technical report (PDF)](docs/project_report.pdf) · [Results index](results/README.md) · [Submission review](docs/SUBMISSION_REVIEW.md) · [Literature context](docs/LITERATURE_AND_PRODUCT_REVIEW.md)

@@ -258,7 +258,7 @@
     05:00) from the training days; Stage C's zero-shot folds use OpenStreetMap free-flow times.</p>
 
   <figure>
-    <img src="../presentation_kit/figures_LOCKED/Slide3_mapbox_vs_google_validation.png"
+    <img src="figures/mapbox_vs_google_validation.png"
       alt="Mapbox vs Google Maps validation scatter">
     <figcaption>Figure 1. Simultaneous Google Maps vs. Mapbox cross-check across 10 Beirut corridors (r = 0.9860 on
       matched corridors).</figcaption>
@@ -551,6 +551,11 @@
     exposes held-out days, and stated shifts (no rain in training, two test days, offline replay rather than live
     closed-loop polling). The archive holds route travel times for fixed public corridors and city-level weather: no
     personal data.</p>
+  <p><strong>Data licensing.</strong> Provider terms: Mapbox's standard Product Terms (§1.9, §2.10.1, §1.10) don't
+    permit automated querying, storing or redistributing Directions results. This was a non-commercial research
+    prototype; automated collection has been stopped, raw provider data is not redistributed, and a production
+    deployment would require a licensed data agreement or the operator's own GPS data. The collection workflow is
+    disabled.</p>
 
   <h2>7. Recommendation</h2>
   <p>If the quota covers polling every corridor (as Mapbox's free tier does today at 47.6%), poll everything. When the

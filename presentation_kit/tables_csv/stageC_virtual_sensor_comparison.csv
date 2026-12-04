@@ -1,8 +1,0 @@
-model,n_obs,delay_ratio_mae,delay_ratio_rmse,delay_ratio_r2,speed_mae_kph,tier_exact_acc,tier_within1_acc,congested_f1,congested_precision,congested_recall
-zero_shot_citywide,71771,0.6045,0.8051,0.1929,6.93,0.5317,0.8861,0.8788,0.8072,0.9644
-zero_shot_graph_idw,71771,0.535,0.7468,0.3056,6.18,0.5924,0.9305,0.9062,0.8501,0.9703
-zero_shot_spatial_gbdt,71771,0.453,0.6564,0.4636,5.29,0.6594,0.9657,0.9217,0.8846,0.9621
-calibrated_time_only,71771,0.322,0.4987,0.6903,3.72,0.7288,0.979,0.9364,0.8987,0.9774
-calibrated_bias_idw,71771,0.3226,0.4705,0.7244,3.85,0.7072,0.9796,0.9295,0.888,0.9751
-calibrated_sensors_only_ridge,71771,0.2215,0.3483,0.849,2.67,0.7943,0.996,0.9521,0.9288,0.9766
-calibrated_virtual_sensor_ridge,71771,0.2138,0.3373,0.8584,2.6,0.7988,0.9965,0.9525,0.9292,0.9771

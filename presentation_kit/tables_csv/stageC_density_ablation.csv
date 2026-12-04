@@ -1,5 +1,0 @@
-monitored_spine_fraction,monitored_spines,graph_idw_delay_mae,citywide_delay_mae,graph_idw_speed_mae_kph,graph_idw_tier_within1_acc,graph_idw_congested_f1
-0.25,12,0.6073,0.6192,7.23,0.9101,0.8798
-0.5,23,0.5529,0.5886,6.55,0.9375,0.9032
-0.75,34,0.5394,0.6275,5.82,0.9284,0.9007
-0.8,37,0.5028,0.5965,5.41,0.9388,0.9091

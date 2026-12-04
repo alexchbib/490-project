@@ -51,7 +51,7 @@ Requires Docker with Compose v2 and a free port 8000:
 sh scripts/run_demo.sh        # same as: docker compose up --build
 ```
 
-Open <http://127.0.0.1:8000/map/> (operator map), <http://127.0.0.1:8000/docs> (API) and <http://127.0.0.1:8000/health> (model checksum check: `model_manifest.status` should be `matches_manifest`).
+Open <http://127.0.0.1:8000/map/> (operator map), <http://127.0.0.1:8000/docs> (API) and <http://127.0.0.1:8000/health> (model checksum check: `model_manifest` should be `matches_manifest`).
 The image serves the committed final model (`models/`) and a ready-built map (`serving/`). It downloads no data, does not retrain, and makes **zero** Mapbox/Google/Apify requests.
 
 **Troubleshooting:** Container name already in use → `docker rm -f beirut-traffic-api`, then run the command again.

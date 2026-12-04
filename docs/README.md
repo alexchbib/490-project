@@ -2,7 +2,7 @@
 
 Run all command examples from the repository root. Start with the [main README](../README.md).
 
-The [November 30 report](project_report.pdf) and [benchmark evidence](../results/README.md) describe the current 61-corridor Mapbox experiments and offline demo. The guides below also cover earlier collectors and training workflows.
+The [December 2 report](project_report.pdf) and [benchmark evidence](../results/README.md) describe the current 61-corridor Mapbox experiments and offline demo. The guides below also cover earlier collectors and training workflows.
 
 ## Current workflow
 
@@ -25,7 +25,7 @@ From the checkout that contains `traffic_sensing/corridor_study.py`, pin the col
 revision so the audit and study use the same input:
 
 ```bash
-data_ref=47e2aff6063b3d39de8fa21381a0cc8449d371c4
+data_ref=1003d900a5d03f786a4ff360489bf00a7ea14a2e
 python3 -m traffic_sensing.corridor_audit --git-ref "$data_ref" \
   --output outputs/corridor_audit/routes.csv
 python3 -m traffic_sensing.corridor_study --git-ref "$data_ref" \

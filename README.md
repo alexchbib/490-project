@@ -54,7 +54,7 @@ sh scripts/run_demo.sh        # same as: docker compose up --build
 Open <http://127.0.0.1:8000/map/> (operator map), <http://127.0.0.1:8000/docs> (API) and <http://127.0.0.1:8000/health> (model checksum check: `model_manifest` should be `matches_manifest`).
 The image serves the committed final model (`models/`) and a ready-built map (`serving/`). It downloads no data, does not retrain, and makes **zero** Mapbox/Google/Apify requests.
 
-**Troubleshooting:** Container name already in use → `docker rm -f beirut-traffic-api`, then run the command again.
+**Troubleshooting:** Container name already in use → `docker rm -f beirut-traffic-api`, then run the command again. On Windows, `sh` is not on the default PowerShell PATH: run `sh scripts/run_demo.sh` from Git Bash, or run `docker compose up --build` directly in PowerShell.
 
 ### 2. Representative case: one scheduling decision, with its baseline
 
@@ -110,7 +110,7 @@ At 30 hypothetical calls, 5 seeds ([report](results/stage_a/report.md)); weights
 
 **Method.** For every cached road segment the model predicts the probability that its traffic has changed materially since the cached reading: a change of at least 15 s that is also at least 20%, or at least 15 s together with a congestion-tier change and a delay-ratio change of at least 0.18. A corridor's score is the sum of segment length × probability (segments with no cached reading count as 1.0), and the highest-scoring corridors are polled. Once per 3-hour block a sentinel slot goes to the corridor with the largest length × cache age, so no corridor is starved. The delay ratio divides travel time by each segment's median overnight reading (before 05:00) from the training days. At 35% the budget is 555 calls a day, on average 21.3 of 61 corridors per sweep (21 or 22).
 
-**Data split (chronological, by Beirut day):** train Nov 24–28 (169,065 examples), validation Nov 29–30 (82,118), test Dec 1–2 (81,891 examples, 52 sweeps, 3,172 full-polling calls, 4,201 reference changes). The selected `hist_gbdt__history` has test Brier 0.13918 (PR-AUC 0.8468) vs 0.24136 (PR-AUC 0.4010) for a constant prior. The weather variant (17 features) scored 0.13217 vs 0.13218 on validation, inside the selection tolerance of 0.00623 (one daily standard error of the best candidate), so the simpler history model was kept ([model comparison](results/stage_b/model_comparison.csv)).
+**Data split (chronological, by Beirut day):** train Nov 24–28 (169,065 examples), validation Nov 29–30 (82,118), test Dec 1–2 (81,891 examples, 52 sweeps, 3,172 full-polling calls, 4,201 reference changes). The selected `hist_gbdt__history` has test Brier 0.13918 (PR-AUC 0.8468) vs 0.24136 (PR-AUC 0.4010) for a constant prior. The weather variant (17 features) scored 0.13217 vs 0.13218 on validation, inside the selection tolerance of 0.00623 (one daily standard error of the best candidate), so the simpler history model was kept ([model comparison](results/stage_b/model_comparison.csv)). Note that `logistic__history` and `logistic__weather` degraded sharply on validation (Brier 0.38508 / 0.38509 and log-loss 4.45162 / 4.45158, worse than `logistic__core` at 0.18758 and the constant prior at 0.22078) and were rejected during selection; their exact cause was not isolated because tree models performed substantially better.
 
 **Held-out replay at 35%** (same calls for every policy; [policy comparison](results/stage_b/policy_comparison.csv)):
 
@@ -150,7 +150,7 @@ Leave-spines-out cross-validation over 84,787 usable readings (5 folds, source l
 | Virtual sensor (7 days off): `calibrated_time_only` | 0.3220 | 0.6903 | 3.72 km/h | 97.9% | 0.936 |
 | **Virtual sensor (7 days off): `calibrated_virtual_sensor_ridge`** | **0.2138** | **0.8584** | **2.60 km/h** | **99.65%** | **0.953** |
 
-`spatial_gbdt` error stays low up to 750 m from a monitored corridor (5.11 km/h within 250 m, 5.50 km/h at 250–750 m), which adds 3,249 nearby road segments (403.58 km) at no extra API cost.
+`spatial_gbdt` error stays low up to 750 m from a monitored corridor (5.11 km/h within 250 m, 5.50 km/h at 250–750 m), which covers 3,249 nearby road segments (403.58 km) at no extra API cost. That 5.27 km/h (`R² = 0.4679`) benchmark is for the offline `spatial_gbdt` model assuming fresh full polling of neighbouring corridors; the currently served `/predict/spatial` `midpoint_top3` estimator scores `R² = 0.019` (`7.22 km/h` vs. `6.92 km/h` city-wide mean on the same subset), and in the coupled budget stress test `R² <= 0` (`-0.085` fixed and `-0.102` ML at 35%, `-0.005` at 100%, see [Failure analysis](#failure-analysis-criterion-7)).
 
 ---
 
@@ -174,7 +174,7 @@ The constraint is Mapbox's free tier of 100,000 Directions requests a month.
 ## Recommendation (criterion #12)
 
 - **Who should use it:** an operator monitoring Greater Beirut's main roads who must stay inside a fixed monthly routing-API quota and decides each cycle which corridors to re-query.
-- **If your quota covers polling everything, poll everything.** Today's 61 corridors × 26 sweeps fit in Mapbox's free tier (47.6%), and polling everything has zero outdated rate. The scheduler matters when the budget binds: more corridors, more frequent sweeps, a paid provider, or a smaller free tier.
+- **If your quota covers polling everything, poll everything.** Today's 61 corridors × 26 sweeps fit in Mapbox's free tier (47.6%), and polling everything has a near-zero (0.01%) outdated rate. The scheduler matters when the budget binds: more corridors, more frequent sweeps, a paid provider, or a smaller free tier.
 - **Fixed rotation is a fine default around 35–50% of the full budget.** There ML and fixed rotation are statistically tied on outdated rate (ML is slightly worse at 50%), and fixed rotation needs no model.
 - **ML pays off at tight or generous budgets:** clearly lower outdated rate and ETA error at 10%, 20% and 75% (for example 48.12% vs 51.29% outdated and 30.98 s vs 39.40 s ETA MAE at 10%).
 - **Prefer fixed rotation when estimates for unmonitored roads matter.** In the coupled test below, fixed rotation keeps more neighbouring corridors fresh and lets Stage C answer more roads (470 vs 391 of 2,813).
@@ -187,7 +187,7 @@ The constraint is Mapbox's free tier of 100,000 Directions requests a month.
 3. **Coupled budget stress test** ([results/combined/](results/combined/budget.csv)): with corridors withheld *and* the neighbour fleet cut to 35% with a 60-minute expiry (Dec 1–2, 2,813 target readings: 1,408 dry, 1,405 rainy), 83–86% of targets go Unknown. Fixed rotation answers 470, ML 391 (matched error 8.90 vs 8.95 km/h on 255 shared cases). The south-airport tertiary corridor `g34_tert` gets 0 of 310 answered under either policy. With only 4 non-overlapping source corridors (`--joint`), 96.3% of targets stay Unknown even at full polling.
 4. **About 9% of readings fail the route audit** (6.41% diverted, 2.51% uncertain), unevenly: 10.8% in the eastern suburbs and 10.0% on the central coast vs 4.5% on the northern corridor ([sector table](results/combined/sector_quality.csv)). Those areas are more often Unknown.
 5. **The live spatial endpoint is weaker than the best offline model.** `/predict/spatial` uses a simple estimator (up to 3 nearby corridor midpoints within 750 m) that answers 78.63% of eligible readings at 7.22 km/h MAE, slightly worse than a matched city-wide mean (6.92 km/h). On 622 common coupled cases, offline `spatial_gbdt` scores 7.60 km/h vs 8.75 km/h for the midpoint estimator. Upgrading the endpoint is the main next step for Stage C.
-6. **Single provider, no road sensors.** All ground truth is Mapbox's own travel-time estimate; the only external check is a 10-corridor Google Maps comparison (r = 0.986 on the 8 route-matched corridors, Mapbox 6.14 km/h slower on average; computed by `traffic_sensing/external_validation.py`, output not committed).
+6. **Single provider, no road sensors.** All ground truth is Mapbox's own travel-time estimate; the only external check is a 10-corridor Google Maps comparison (Pearson `r = 0.986` on the 8 route-matched corridors and `r = 0.976` across all 10, Mapbox 6.14 km/h slower on average; computed by `traffic_sensing/external_validation.py`, raw output not committed — Figure 1 of [docs/project_report.pdf](docs/project_report.pdf) and [mapbox_vs_google_validation.png](docs/figures/mapbox_vs_google_validation.png) preserve the committed record).
 
 ## Responsible ML (criterion #9)
 
@@ -200,7 +200,7 @@ The constraint is Mapbox's free tier of 100,000 Directions requests a month.
 ## Limitations and known issues
 
 - **Provider terms:** Mapbox's standard Product Terms (§1.9, §2.10.1, §1.10) don't permit automated querying, storing or redistributing Directions results. This was a non-commercial research prototype; automated collection has been stopped, and a production deployment would require a licensed data agreement or the operator's own GPS data. The raw archive (`data-collection` branch) and the derived files in `serving/` are published only so course reviewers can verify and reproduce the results; they are not licensed for reuse.
-- **Collection is disabled.** The collection workflow ([collect_beirut_corridors.yml](.github/workflows/collect_beirut_corridors.yml)) is disabled, so no further Mapbox requests are made.
+- **Collection is disabled.** Although [collect_beirut_corridors.yml](.github/workflows/collect_beirut_corridors.yml) retains its manual `workflow_dispatch` trigger in Git, the workflow is disabled in the repository's GitHub Actions settings and the external `cron-job.org` trigger has been stopped so no further Mapbox requests are made.
 - **Offline replay, not live operation.** All Stage B results replay the archived sweeps; the scheduler has never steered live collection (see [How the app can be expanded](#how-the-app-can-be-expanded-and-improved)).
 - **Known map issues:** inferred and cached roads both use dashed lines. Inferred road colours use the OpenStreetMap free-flow baseline, which is not comparable with the overnight baseline of monitored roads, so at night monitored roads can be green while nearby inferred roads show yellow or orange. Thin lines need precise clicks.
 - Evaluation limits (two held-out days, no rain in training, one provider) are listed under [Failure analysis](#failure-analysis-criterion-7) and [Responsible ML](#responsible-ml-criterion-9).
@@ -225,6 +225,7 @@ The constraint is Mapbox's free tier of 100,000 Directions requests a month.
 ```sh
 sh scripts/reproduce.sh
 ```
+*(On Windows, run this from Git Bash because `sh` is not on the default PowerShell PATH.)*
 
 This fetches the pinned collection archive, then inside the same Docker image reruns the route audit, replays the archived Stage B decision and all 52 held-out sweeps with `models/selected_model.joblib`, rebuilds the map, and compares every served file with `serving/` (`outputs/regenerated/serving_comparison.json`, nonzero exit on any difference). From a fresh clone all **6 of 6 files are identical** (about 5 minutes). The replay only keeps a policy's decision if it reproduces every column of its row in `results/stage_b/policy_comparison.csv`, and the per-sweep results must add up exactly to those aggregates, so the tolerance on this route is **zero**.
 
